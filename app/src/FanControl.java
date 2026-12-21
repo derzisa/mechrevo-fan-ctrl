@@ -54,7 +54,7 @@ public class FanControl extends JFrame {
             C_HOT_D  = new Color(0xC0, 0x39, 0x2B);
             C_OK     = new Color(0x35, 0xC0, 0x8E);
             C_SCROLL = new Color(0x18, 0x18, 0x1E);
-            C_CARD   = new Color(0x22, 0x22, 0x2B);
+            C_CARD   = new Color(0x1E, 0x1E, 0x27);
             C_CTRL   = new Color(0x7B, 0x8C, 0xFF);
             C_WARN   = new Color(0xE0, 0xA3, 0x3E);
             C_INFO   = new Color(0x5B, 0x9B, 0xD5);
@@ -73,7 +73,7 @@ public class FanControl extends JFrame {
             C_HOT_D  = new Color(0xC2, 0x34, 0x2C);
             C_OK     = new Color(0x11, 0x8C, 0x63);
             C_SCROLL = new Color(0xEF, 0xF2, 0xF8);
-            C_CARD   = new Color(0xFF, 0xFF, 0xFF);
+            C_CARD   = new Color(0xF5, 0xF8, 0xFD);
             C_CTRL   = new Color(0x3B, 0x5B, 0xD9);
             C_WARN   = new Color(0xB8, 0x7A, 0x12);
             C_INFO   = new Color(0x2C, 0x7B, 0xE5);
@@ -487,7 +487,11 @@ public class FanControl extends JFrame {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 // 日志区必须是不透明的，否则窗口覆盖旧窗口时会看到重影
-                Glass.paintCard(g2, new Rectangle2D.Double(1, 1, getWidth() - 2, getHeight() - 2), 16);
+                g2.setColor(C_CARD);
+                g2.fill(new RoundRectangle2D.Double(1, 1, getWidth() - 2, getHeight() - 2, 15, 15));
+                g2.setColor(C_LINE);
+                g2.setStroke(new BasicStroke(1f));
+                g2.draw(new RoundRectangle2D.Double(1, 1, getWidth() - 2, getHeight() - 2, 15, 15));
                 g2.dispose();
                 super.paintComponent(g);
             }

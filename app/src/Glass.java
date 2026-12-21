@@ -39,10 +39,27 @@ public final class Glass {
     public static void paintCard(Graphics2D g2, Rectangle2D r, double radius) {
         RoundRectangle2D shape = new RoundRectangle2D.Double(
                 r.getX(), r.getY(), r.getWidth(), r.getHeight(), radius, radius);
-        g2.setColor(dark ? new Color(0x22, 0x22, 0x2B) : new Color(0xFF, 0xFF, 0xFF));
+
+        // 表面是**不透明**的竖向渐变：不透明才谈得上「局部重绘不会拼出色块」，
+        // 渐变本身没问题（上浅下深＝受光）。
+        g2.setPaint(new GradientPaint(
+                (float) r.getX(), (float) r.getY(), dark ? new Color(0x27, 0x27, 0x31) : new Color(0xFF, 0xFF, 0xFF),
+                (float) r.getX(), (float) (r.getY() + r.getHeight()), dark ? new Color(0x1E, 0x1E, 0x27) : new Color(0xF5, 0xF8, 0xFD)));
         g2.fill(shape);
-        g2.setColor(dark ? new Color(0x38, 0x38, 0x45) : new Color(0xDF, 0xE5, 0xF0));
+
         g2.setStroke(new BasicStroke(1f));
+        // 顶部内高光：光从上方来
+        if (dark) {
+            g2.setColor(new Color(0x36, 0x36, 0x44));
+            g2.draw(new Line2D.Double(r.getX() + radius * 0.7, r.getY() + 1.2,
+                    r.getMaxX() - radius * 0.7, r.getY() + 1.2));
+        }
+        // 底部内阴影：底边背光
+        g2.setColor(dark ? new Color(0x14, 0x14, 0x1B) : new Color(0xE8, 0xEE, 0xF7));
+        g2.draw(new Line2D.Double(r.getX() + radius * 0.7, r.getMaxY() - 1.2,
+                r.getMaxX() - radius * 0.7, r.getMaxY() - 1.2));
+        // 外描边
+        g2.setColor(dark ? new Color(0x34, 0x34, 0x40) : new Color(0xE1, 0xE7, 0xF1));
         g2.draw(shape);
     }
 
