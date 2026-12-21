@@ -181,7 +181,12 @@ public class FanControl extends JFrame {
                 super.paintComponent(g);
             }
         };
-        root.setOpaque(false);
+        // 根面板必须是不透明的！
+        // 半透明卡片 / 按钮是叠在「已经画好的像素」上的，如果根面板不透明，
+        // Swing 不会先铺一层实底 —— 换主题后旧主题的白色像素会从底下透出来，
+        // 曲线区和强冷按钮周围就会出现一块死白。
+        root.setOpaque(true);
+        root.setBackground(C_BG);
         root.setLayout(new BorderLayout());
         root.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
 
@@ -1508,9 +1513,15 @@ public class FanControl extends JFrame {
     private void toggleTheme() {
         applyPalette(!darkTheme);
         bgCache = null;          // 背景位图带配色，换主题必须重画
+        setBackground(C_BG);
         saveTheme();
         buildContent();
         updateTrayIcon();
+        // 整窗同步重画一次：换主题后旧主题的残像素必须立刻盖掉
+        try {
+            getRootPane().paintImmediately(0, 0, getWidth(), getHeight());
+        } catch (Throwable ignored) {}
+        repaint();
     }
 
     private Path settingsFile() {
