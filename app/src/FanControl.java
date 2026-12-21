@@ -70,9 +70,9 @@ public class FanControl extends JFrame {
     private TrayIcon trayIcon;
     private JWindow trayGlass;      // 全屏透明玻璃窗，负责"点外部关闭"
     private TrayPopup trayPopup;
-    private static long menuGuardUntil = 0;   // 吞咽窗截止时间：过滤合成点击
     private java.awt.Point trayPressPoint;   // 右键按下时的指针位置（用于识别拖拽）
     private long trayPressAt = 0;            // 右键按下时刻
+    private boolean trayDismissedByPress = false; // 本次按压已用于关闭菜单，松开时不要重弹
 
     private PrintWriter logFile;
 
@@ -274,8 +274,6 @@ public class FanControl extends JFrame {
             addMouseListener(new MouseAdapter() {
                 @Override public void mouseExited(MouseEvent e) { hover = -1; repaint(); }
                 @Override public void mousePressed(MouseEvent e) {
-                    // 吞咽窗内忽略弹出瞬间的合成点击（防误触发菜单项）
-                    if (System.currentTimeMillis() < menuGuardUntil) return;
                     int i = hit(e.getY());
                     setVisible(false);
                     if (i >= 0 && acts.get(i) != null) acts.get(i).run();
@@ -290,11 +288,6 @@ public class FanControl extends JFrame {
                     }
                 }
             });
-            // 400ms 后兜底：万一机器人点击没被任何窗口吃到（不会），解除吞咽窗
-            new javax.swing.Timer(450, ev -> menuGuardUntil = 0) {{
-                setRepeats(false);
-                start();
-            }};
         }
 
         private int hit(int y) {
@@ -667,13 +660,19 @@ public class FanControl extends JFrame {
 
             trayIcon = new TrayIcon(img, "机械革命 · 风扇控制");
             trayIcon.setImageAutoSize(true);
-            // 吞咽窗内的合成左键不算数，防止 Robot 补点把主窗口弹出来
             trayIcon.addActionListener(e -> {
-                if (System.currentTimeMillis() < menuGuardUntil) return;
+                if (trayPopup != null && trayPopup.isVisible()) { hideTrayMenu(); return; }
                 restoreWindow();
             });
             trayIcon.addMouseListener(new MouseAdapter() {
                 @Override public void mousePressed(MouseEvent e) {
+                    // 菜单已经开着时再按图标：先关菜单，并且这次松开不要再弹。
+                    // （任务栏层级高于玻璃窗时，点击到的是图标而不是玻璃窗）
+                    if (trayPopup != null && trayPopup.isVisible()) {
+                        hideTrayMenu();
+                        trayDismissedByPress = true;
+                        return;
+                    }
                     if (!isRight(e)) return;
                     // 只记录，不弹菜单：Windows 通知区域图标支持拖拽排序，
                     // 按下即弹菜单会和系统的拖拽手势打架（图标跟着光标走、菜单还盖在上面）。
@@ -681,6 +680,7 @@ public class FanControl extends JFrame {
                     trayPressAt = System.currentTimeMillis();
                 }
                 @Override public void mouseReleased(MouseEvent e) {
+                    if (trayDismissedByPress) { trayDismissedByPress = false; return; }
                     if (!isRight(e)) return;
                     // 指针按下后明显移动 = 用户在拖拽图标（排序 / 拖进隐藏栏），不弹菜单
                     if (trayPressPoint != null) {
@@ -727,6 +727,10 @@ public class FanControl extends JFrame {
             }
             trayGlass.setBounds(GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds());
             trayGlass.setVisible(true);
+            // 任务栏本身在 TOPMOST 层，光靠 setAlwaysOnTop 会被它盖住，
+            // 导致点托盘/任务栏收不到菜单。提到最前并取得焦点。
+            trayGlass.toFront();
+            trayGlass.requestFocus();
 
             String boostLabel = boosted ? "一键关闭强冷" : "一键开启强冷";
             trayPopup = new TrayPopup(
@@ -734,22 +738,18 @@ public class FanControl extends JFrame {
                     new Runnable[]{this::restoreWindow, this::toggleFromTray, null, this::exitApp});
             trayPopup.onClose = this::hideTrayMenu;
             trayPopup.showAt(java.awt.MouseInfo.getPointerInfo().getLocation());
+            // 菜单要拿到键盘焦点，ESC 才能生效
+            trayPopup.toFront();
+            trayPopup.requestFocus();
 
-            // 关键一步：弹菜单时系统托盘/开始菜单往往还处于"已按下"状态，
-            // 这个残留的按下状态会吞掉接下来的第一次真实点击（表现为"必须点两次"）。
-            // 用 Robot 补一次单击把状态放掉，只在菜单刚弹出的瞬间发生，用户无感。
-            // 同时开 400ms 吞咽窗，吸收这次合成点击自己不误关。
-            menuGuardUntil = System.currentTimeMillis() + 400;
-            java.awt.Robot robot = new java.awt.Robot();
-            robot.setAutoWaitForIdle(true);
-            robot.mousePress(java.awt.event.InputEvent.BUTTON1_DOWN_MASK);
-            robot.mouseRelease(java.awt.event.InputEvent.BUTTON1_DOWN_MASK);
+            // 注意：这里绝不能再用 Robot 补一次合成点击。
+            // 光标此刻正停在托盘图标上，合成左键会被系统当成"按住图标开始拖拽"，
+            // 表现就是图标跟着鼠标跑、菜单也关不掉。
         } catch (Exception ignored) {}
     }
 
-    /** 玻璃窗收到点击：吞咽窗内直接忽略，否则收菜单。 */
+    /** 玻璃窗收到点击：收菜单。 */
     private void swallowOrClose() {
-        if (System.currentTimeMillis() < menuGuardUntil) return;
         hideTrayMenu();
     }
 
