@@ -58,10 +58,8 @@ public class FanControl extends JFrame {
     // ==================== 状态 ====================
     private Ec ec;
     private BoostController boost;        // 强冷业务（独立于界面）
-    private int cpuUsage = -1;
-    private int gpuUsage = -1;
+    private FanMetrics metrics;            // 采样与指标模型
     private String connState = "连接中…";
-    private GpuPoller gpuPoller;
 
     // ==================== 组件 ====================
     private JLabel lblConn, lblMode, lblBoostState, lblHot;
@@ -125,8 +123,6 @@ public class FanControl extends JFrame {
         openLogFile();
         connect();
         startRefresh();
-        gpuPoller = new GpuPoller();
-        gpuPoller.start();
     }
 
     /** 构建/重建整个界面。切主题时整体重来一遍，保证配色一致。 */
@@ -627,17 +623,18 @@ public class FanControl extends JFrame {
             add(number);
         }
 
-        void setValues(String duty, String rpm, String temp, String load) {
-            this.duty = duty; this.rpm = rpm; this.temp = temp; this.load = load;
-            try {
-                number.setTarget(Double.parseDouble(duty.replaceAll("[^0-9.]", "")));
-            } catch (Exception ignored) {
-                number.setTarget(-1);
-            }
+        void setValues(FanMetrics.Reading r) {
+            this.duty = r.duty >= 0 ? r.duty + " %" : "— %";
+            this.rpm = r.rpm >= 0 ? r.rpm + " RPM" : "— RPM";
+            this.temp = r.temp >= 0 ? r.temp + " °C" : "—";
+            this.load = r.usage >= 0 ? r.usage + " %" : "—";
+            number.setTarget(r.duty);
             repaint();
         }
 
-        void pushSample(float v) { spark.push(v); }
+        void pushSample(double dutyPct) {
+            if (dutyPct >= 0) spark.push((float) (dutyPct / 100.0));
+        }
 
         @Override public void doLayout() {
             int w = getWidth(), h = getHeight();
@@ -1243,7 +1240,7 @@ public class FanControl extends JFrame {
         if (boost != null) boost.restoreBeforeExit();
         if (timer != null) timer.stop();
         if (menuWatch != null) menuWatch.stop();
-        if (gpuPoller != null) gpuPoller.running = false;
+        if (metrics != null) metrics.stop();
         if (trayIcon != null) SystemTray.getSystemTray().remove(trayIcon);
         if (ec != null) ec.close();
         if (logFile != null) logFile.close();
@@ -1255,6 +1252,7 @@ public class FanControl extends JFrame {
     private void connect() {
         try {
             ec = new Ec();
+            metrics = new FanMetrics(ec);
             boost = new BoostController(ec, new BoostController.Listener() {
                 @Override public void onBoostChanged(boolean on) { updateBoostStateLabel(); }
                 @Override public void onLog(String level, String msg) {
@@ -1304,42 +1302,26 @@ public class FanControl extends JFrame {
     private void refresh() {
         if (ec == null || (boost != null && boost.isBusy())) return;
         try {
-            int cRpm = ec.readWordBE(Ec.ADDR_CPU_FAN_RPM_HI, Ec.ADDR_CPU_FAN_RPM_LO);
-            int gRpm = ec.readWordBE(Ec.ADDR_GPU_FAN_RPM_HI, Ec.ADDR_GPU_FAN_RPM_LO);
-            int cT = ec.read(Ec.ADDR_CPU_TEMP);
-            int gT = ec.read(Ec.ADDR_GPU_TEMP);
-            int cD = ec.read(Ec.ADDR_FAN_L_DUTY);
-            int gD = ec.read(Ec.ADDR_FAN_R_DUTY);
-            int mode = ec.read(Ec.ADDR_FAN_MODE);
-
-            cpuUsage = Ec.cpuUsagePercent();
-            int gU = gpuPoller != null ? gpuPoller.usage : -1;
-            gpuUsage = gU;
+            metrics.sample();
 
             if (cpuCard != null) {
-                cpuCard.setValues(cD >= 0 ? Ec.rawToPct(cD) + " %" : "— %",
-                        cRpm >= 0 ? cRpm + " RPM" : "— RPM",
-                        cT >= 0 ? cT + " °C" : "—",
-                        cpuUsage >= 0 ? cpuUsage + " %" : "—");
-                if (cD >= 0) cpuCard.pushSample((float) (Ec.rawToPct(cD) / 100.0));
+                cpuCard.setValues(metrics.cpu);
+                cpuCard.pushSample(metrics.cpu.duty);
             }
             if (gpuCard != null) {
-                gpuCard.setValues(gD >= 0 ? Ec.rawToPct(gD) + " %" : "— %",
-                        gRpm >= 0 ? gRpm + " RPM" : "— RPM",
-                        gT >= 0 ? gT + " °C" : "—",
-                        gpuUsage >= 0 ? gpuUsage + " %" : "—");
-                if (gD >= 0) gpuCard.pushSample((float) (Ec.rawToPct(gD) / 100.0));
+                gpuCard.setValues(metrics.gpu);
+                gpuCard.pushSample(metrics.gpu.duty);
             }
-            if (lblMode != null) lblMode.setText(Ec.describeMode(mode));
-            if (lblHot != null && cT >= 0 && gT >= 0) {
-                lblHot.setText("取 CPU / GPU 较高温度 · 当前最高 " + Math.max(cT, gT) + " °C");
+            if (lblMode != null) lblMode.setText(Ec.describeMode(metrics.mode));
+            if (lblHot != null && metrics.hottest() >= 0) {
+                lblHot.setText("取 CPU / GPU 较高温度 · 当前最高 " + metrics.hottest() + " °C");
             }
 
-            if (mode >= 0 && boost != null) {
-                boost.onModeRead(mode, chkKeep != null && chkKeep.isSelected());
+            if (metrics.mode >= 0 && boost != null) {
+                boost.onModeRead(metrics.mode, chkKeep != null && chkKeep.isSelected());
             }
 
-            autoLogic(cT, gT);
+            autoLogic(metrics.cpu.temp, metrics.gpu.temp);
         } catch (Exception ex) {
             logPane.append("错误", "刷新异常：" + ex.getMessage());
         }
@@ -1419,30 +1401,6 @@ public class FanControl extends JFrame {
                     StandardOpenOption.CREATE, StandardOpenOption.APPEND));
         } catch (IOException e) {
             logFile = null;
-        }
-    }
-
-    // ==================== GPU 占用率轮询 ====================
-    class GpuPoller extends Thread {
-        volatile int usage = -1;
-        volatile boolean running = true;
-        GpuPoller() { setDaemon(true); }
-        @Override public void run() {
-            while (running) {
-                try {
-                    Process p = new ProcessBuilder("nvidia-smi",
-                            "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits")
-                            .redirectErrorStream(true).start();
-                    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-                    p.waitFor();
-                    java.util.regex.Matcher m =
-                            java.util.regex.Pattern.compile("(\\d+)").matcher(out);
-                    usage = m.find() ? Integer.parseInt(m.group(1)) : -1;
-                } catch (Exception e) {
-                    usage = -1;
-                }
-                try { Thread.sleep(3000); } catch (InterruptedException e) { return; }
-            }
         }
     }
 
