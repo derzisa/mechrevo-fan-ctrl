@@ -63,6 +63,20 @@ java -cp out MakeIcon packaging/MechrevoFanControl.ico
 jpackage ... --icon packaging/MechrevoFanControl.ico ...
 ```
 
+
+### 托盘图标的两个坑（实测踩过）
+
+1. **`setImageAutoSize` 必须保持 true**
+   关掉之后 Java 会把位图原样交给系统，系统按 16px 的格子画，
+   细圆环会被压断 —— 托盘里看起来就是「缺了一截的弧」。
+   开着时 AWT 会用系统实际尺寸做高质量缩放，图形完整。
+
+2. **图像要带显示器的 DPI**
+   `new BufferedImage(...)` 的 DPI 是默认的 96，在这台 150%（144 DPI）的屏幕上，
+   系统会把 24px 的图当成「96 DPI 小图」再放大，细环同样会糊。
+   用 `GraphicsConfiguration.createCompatibleImage` 就能带上真实 DPI。
+
+托盘图标的像素尺寸按 `getTrayIconSize() × 缩放比` 算（本机 16 × 1.5 = 24）。
 ## 重新打包（独立 EXE）
 
 ```bash

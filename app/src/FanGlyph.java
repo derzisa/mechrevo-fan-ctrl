@@ -37,16 +37,16 @@ public final class FanGlyph {
      * @param ring  是否画外圈（小尺寸建议 false）
      */
     public static BufferedImage fan(int size, Color color, boolean ring) {
-        BufferedImage img = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        BufferedImage img = compatibleImage(size);
         Graphics2D g = img.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
         double c = size / 2.0;
 
-        // 外圈（风扇罩）
+        // 外圈（风扇罩）。粗一点：细环在小尺寸下会被缩放吃掉，看起来像断了一圈。
         if (ring) {
             g.setColor(color);
-            g.setStroke(new BasicStroke(Math.max(1f, (float) (size * 0.075f))));
+            g.setStroke(new BasicStroke(Math.max(1.2f, (float) (size * 0.090f))));
             double rd = size * 0.84;
             g.draw(new Ellipse2D.Double(c - rd / 2, c - rd / 2, rd, rd));
         }
@@ -60,10 +60,34 @@ public final class FanGlyph {
         }
 
         // 轮毂
-        double hub = size * 0.20;
+        double hub = size * 0.22;
         g.fill(new Ellipse2D.Double(c - hub / 2, c - hub / 2, hub, hub));
         g.dispose();
         return img;
+    }
+
+    /**
+     * 按当前显示设备的 DPI 创建图像。
+     *
+     * 关键：Windows 会按图像自带的 DPI 决定它在通知区域里画多大。
+     * new BufferedImage(...) 的 DPI 是默认的 96，在这台 150%（144 DPI）的屏幕上，
+     * 系统会把 24px 的图当成「96 DPI 的小图」再放大成 36px —— 细环被拉断，
+     * 托盘图标看着就是缺了一截。这里用 createCompatibleImage 带上真实 DPI，
+     * 系统就能按 1:1 绘制。
+     */
+    public static BufferedImage compatibleImage(int size) {
+        try {
+            java.awt.GraphicsConfiguration gc = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
+                    .getDefaultScreenDevice().getDefaultConfiguration();
+            BufferedImage img = gc.createCompatibleImage(size, size);
+            Graphics2D g2 = img.createGraphics();
+            g2.setComposite(java.awt.AlphaComposite.Clear);
+            g2.fillRect(0, 0, size, size);
+            g2.dispose();
+            return img;
+        } catch (Throwable t) {
+            return new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        }
     }
 
     /**

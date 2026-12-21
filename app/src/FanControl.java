@@ -778,8 +778,10 @@ public class FanControl extends JFrame {
             java.awt.Image img = FanGlyph.tray(trayIconPixels(), new Color(0xE2E2EA));
 
             trayIcon = new TrayIcon(img, "机械革命 · 风扇控制");
-            // 图标已按物理像素画好，再让 AWT 缩一次只会糊 —— 关掉自动缩放
-            trayIcon.setImageAutoSize(false);
+            // 必须开着自动缩放：关掉后 Java 会把位图原样丢给系统，
+            // 系统按 16px 的格子画，细圆环会被压断（实测变成一段弧）。
+            // 开着时 AWT 会用系统托盘的实际尺寸做高质量缩放，图形完整。
+            trayIcon.setImageAutoSize(true);
             trayIcon.addActionListener(e -> {
                 if (trayPopup != null && trayPopup.isVisible()) { hideTrayMenu(); return; }
                 restoreWindow();
