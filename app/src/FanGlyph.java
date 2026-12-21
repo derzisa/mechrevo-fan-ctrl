@@ -5,6 +5,7 @@ import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.geom.Area;
 import java.awt.geom.Ellipse2D;
+import java.awt.geom.Path2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -42,39 +43,50 @@ public final class FanGlyph {
         g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
         double c = size / 2.0;
 
-        // 三个叶片：长轴沿半径方向的椭圆，绕中心均分 120°
-        // 小尺寸（托盘 16px）用更粗的比例：细叶片在小格子里会糊成一团
-        boolean bold = size <= 24;
-        double bladeW = size * (bold ? 0.215 : 0.175);   // 切向宽度
-        double bladeH = size * (bold ? 0.300 : 0.285);   // 径向长度
-        double bladeR = size * (bold ? 0.175 : 0.185);   // 叶片中心到轴心的距离
+        // 外圈（风扇罩）
+        if (ring) {
+            g.setColor(color);
+            g.setStroke(new BasicStroke(Math.max(1f, (float) (size * 0.075f))));
+            double rd = size * 0.84;
+            g.draw(new Ellipse2D.Double(c - rd / 2, c - rd / 2, rd, rd));
+        }
+
+        // 三个弯曲叶片（水滴形，尖端朝外）
         g.setColor(color);
         for (int i = 0; i < 3; i++) {
-            // 用独立变换旋转，不能直接 g.rotate —— 那样会累积，第二、三个叶片会叠到第一个上
-            java.awt.geom.AffineTransform t = new java.awt.geom.AffineTransform();
-            t.rotate(Math.toRadians(i * 120.0), c, c);
-            Shape b = t.createTransformedShape(
-                    new Ellipse2D.Double(c - bladeW / 2, c - bladeR - bladeH / 2, bladeW, bladeH));
-            g.fill(b);
+            double a0 = Math.toRadians(i * 120.0 + 10.0);
+            double a1 = a0 + Math.toRadians(58.0);
+            g.fill(blade(c, c, size * 0.08, size * 0.37, a0, a1));
         }
 
         // 轮毂
-        double hub = size * (bold ? 0.170 : 0.150);
+        double hub = size * 0.20;
         g.fill(new Ellipse2D.Double(c - hub / 2, c - hub / 2, hub, hub));
-
-        // 外圈：只在较大尺寸画
-        if (ring) {
-            double ringD = size * 0.98;
-            g.setStroke(new BasicStroke(Math.max(1f, (float) (size * 0.040))));
-            g.draw(new Ellipse2D.Double(c - ringD / 2, c - ringD / 2, ringD, ringD));
-        }
         g.dispose();
         return img;
     }
 
-    /** 托盘用的小尺寸图标：16px 下不画外圈。 */
+    /**
+     * 一片弯曲的风扇叶：根部窄、尖端收拢，中间外凸。
+     * 椭圆叶片在 16px 下会糊成圆点，水滴形才有扇叶的方向感。
+     */
+    private static Shape blade(double cx, double cy, double r0, double r1, double a0, double a1) {
+        double mx = (a0 + a1) / 2;
+        Path2D.Double p = new Path2D.Double();
+        p.moveTo(cx + r0 * Math.cos(a0), cy + r0 * Math.sin(a0));
+        p.curveTo(cx + r1 * 0.60 * Math.cos(a0 + 0.25), cy + r1 * 0.60 * Math.sin(a0 + 0.25),
+                  cx + r1 * 0.95 * Math.cos(mx), cy + r1 * 0.95 * Math.sin(mx),
+                  cx + r1 * Math.cos(a1), cy + r1 * Math.sin(a1));
+        p.curveTo(cx + r0 * 1.25 * Math.cos(a1 - 0.45), cy + r0 * 1.25 * Math.sin(a1 - 0.45),
+                  cx + r0 * 1.15 * Math.cos(a0 + 0.45), cy + r0 * 1.15 * Math.sin(a0 + 0.45),
+                  cx + r0 * Math.cos(a0), cy + r0 * Math.sin(a0));
+        p.closePath();
+        return p;
+    }
+
+    /** 托盘图标：带外圈，16px 下也能认出是风扇。 */
     public static BufferedImage tray(int size, Color color) {
-        return fan(size, color, false);
+        return fan(size, color, true);
     }
 
     /**
