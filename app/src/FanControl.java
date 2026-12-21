@@ -502,6 +502,8 @@ public class FanControl extends JFrame {
         private String duty = "— %", rpm = "— RPM", temp = "—", load = "—";
         private final Glass.Sparkline spark = new Glass.Sparkline(60);
         private final NumberView number;
+        private java.awt.image.BufferedImage cardBg;
+        private int bgW = 0, bgH = 0;
 
         MetricCard(String title, Color accent) {
             this.title = title;
@@ -526,6 +528,22 @@ public class FanControl extends JFrame {
 
         void pushSample(float v) { spark.push(v); }
 
+        /** 生成/复用卡片底图（玻璃渐变 + 柔和投影）。 */
+        private void ensureCardBg(int w, int h) {
+            if (cardBg != null && bgW == w && bgH == h) return;
+            java.awt.image.BufferedImage img =
+                    new java.awt.image.BufferedImage(Math.max(1, w), Math.max(1, h),
+                            java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            Graphics2D bg = img.createGraphics();
+            bg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            Rectangle2D r = new Rectangle2D.Double(1, 1, Math.max(1, w - 2), Math.max(1, h - 2));
+            Glass.shadow(bg, r, 20, 6);
+            Glass.paintCard(bg, r, 20);
+            bg.dispose();
+            cardBg = img;
+            bgW = w; bgH = h;
+        }
+
         @Override public void doLayout() {
             int x = 20;
             number.setBounds(x - 4, 40, getWidth() - x - 8, 48);
@@ -547,8 +565,9 @@ public class FanControl extends JFrame {
             int inset = 1;
             Rectangle2D r = new Rectangle2D.Double(inset, inset, w - inset * 2, h - inset * 2);
 
-            Glass.shadow(g2, r, 20, 6);
-            Glass.paintCard(g2, r, 20);
+            // 玻璃底 + 投影很贵（渐变 + 6 层阴影），缓存成位图，动画帧只 blit
+            ensureCardBg(w, h);
+            if (cardBg != null) g2.drawImage(cardBg, 0, 0, null);
 
             int x = 20;
             g2.setFont(F_SMALL);
@@ -689,6 +708,9 @@ public class FanControl extends JFrame {
         private boolean hover = false;
         private boolean pressed = false;
         private double phase = 0;
+        private java.awt.image.BufferedImage body;
+        private int bodyW = 0, bodyH = 0;
+        private boolean bodyOn = false, bodyHover = false, bodyPressed = false;
 
         RoundToggle() {
             setText(null);
@@ -729,12 +751,41 @@ public class FanControl extends JFrame {
             double cx = w / 2.0, cy = h / 2.0;
             double r = size / 2.0;
 
+            // 呼吸辉光：只画几圈描边，很便宜
             if (on) {
-                Glass.paintDisc(g2, cx, cy, r, C_HOT, true);
-                Paint body = new java.awt.RadialGradientPaint(
+                double pulse = 1.0 + 0.05 * Math.sin(phase);
+                g2.setStroke(new BasicStroke(2.4f));
+                for (int i = 3; i >= 1; i--) {
+                    g2.setColor(new Color(C_HOT.getRed(), C_HOT.getGreen(), C_HOT.getBlue(), 22 - i * 5));
+                    double rr = (r + 6) * pulse + i * 4;
+                    g2.draw(new Ellipse2D.Double(cx - rr, cy - rr, rr * 2, rr * 2));
+                }
+            }
+
+            // 主体（圆盘渐变 + 图标 + 文字）缓存成位图：动画帧只 blit
+            ensureBody(w, h);
+            if (body != null) g2.drawImage(body, 0, 0, null);
+            g2.dispose();
+        }
+
+        /** 按钮主体位图缓存。状态或尺寸变了才重画。 */
+        private void ensureBody(int w, int h) {
+            if (body != null && bodyW == w && bodyH == h
+                    && bodyOn == on && bodyHover == hover && bodyPressed == pressed) return;
+            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(
+                    Math.max(1, w), Math.max(1, h), java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g2 = img.createGraphics();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int size = Math.min(w, h) - 10;
+            double cx = w / 2.0, cy = h / 2.0;
+            double r = size / 2.0;
+
+            if (on) {
+                Glass.paintDisc(g2, cx, cy, r, C_HOT, false);
+                Paint p2 = new java.awt.RadialGradientPaint(
                         (float) (cx - r * 0.25), (float) (cy - r * 0.3), (float) (r * 1.5),
                         new float[]{0f, 1f}, new Color[]{new Color(0xFF, 0x8A, 0x78), C_HOT_D});
-                g2.setPaint(body);
+                g2.setPaint(p2);
                 g2.fill(new Ellipse2D.Double(cx - r, cy - r, r * 2, r * 2));
             } else {
                 Glass.paintDisc(g2, cx, cy, r, new Color(255, 255, 255), false);
@@ -744,7 +795,6 @@ public class FanControl extends JFrame {
                 }
             }
 
-            // 风扇图形
             int iconSize = 52;
             g2.drawImage(FanGlyph.fan(iconSize, on ? new Color(0xFF, 0xF0, 0xEC) : C_FG, false),
                     (int) (cx - iconSize / 2), (int) (cy - iconSize / 2 - 16), null);
@@ -759,8 +809,10 @@ public class FanControl extends JFrame {
             String tip = on ? "运行中 · 点击关闭" : "点击开启";
             fm = g2.getFontMetrics();
             g2.drawString(tip, (int) (cx - fm.stringWidth(tip) / 2f), (int) (cy + 44));
-
             g2.dispose();
+
+            body = img; bodyW = w; bodyH = h;
+            bodyOn = on; bodyHover = hover; bodyPressed = pressed;
         }
     }
 
@@ -1112,7 +1164,7 @@ public class FanControl extends JFrame {
         timer.start();
         // 动画定时器：30fps 驱动数字缓动、曲线缓动、强冷按钮呼吸。
         // 只在真的有东西在动的时候才产生重绘，空闲时几乎不耗 CPU。
-        anim = new Timer(33, e -> {
+        anim = new Timer(50, e -> {
             if (cpuCard != null) cpuCard.tick();
             if (gpuCard != null) gpuCard.tick();
             if (toggle != null) toggle.tick();

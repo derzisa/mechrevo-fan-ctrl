@@ -108,34 +108,24 @@ public final class Glass {
 
     /**
      * 迷你走势曲线 —— 仪表盘「科技感」的关键元素。
-     * 环形缓冲存最近 N 个采样，画一条带渐变填充的曲线 + 末点光标。
+     *
+     * 按「时间」而不是「样本序号」定位横坐标：最新采样在右端，然后整条曲线
+     * 按真实时间连续左移，新数据从右边平滑流入，不会一格一格地跳。
      */
     public static class Sparkline extends JPanel {
-        private final float[] buf;      // 目标值
-        private final float[] shown;    // 当前显示值（缓动追目标）
+        private final float[] buf;      // 目标值（环形缓冲）
+        private final float[] shown;    // 缓动后的显示值
         private int head = 0, size = 0;
-        private boolean seeded = false;
+        private long lastSampleMs = 0;
         private Color accent = new Color(0xFF6B5E);
         private boolean dark = true;
+        private final int window = 40;          // 窗口样本数（40 × 1.5s = 60 秒）
+        private final double intervalMs = 1500; // 采样间隔
 
         public Sparkline(int cap) {
             buf = new float[cap];
             shown = new float[cap];
             setOpaque(false);
-        }
-
-        /** 缓动一步：显示值向目标值靠近。返回是否还在动。 */
-        public boolean tick() {
-            boolean moving = false;
-            for (int i = 0; i < buf.length; i++) {
-                if (shown[i] != buf[i]) {
-                    shown[i] += (buf[i] - shown[i]) * 0.22f;
-                    if (Math.abs(buf[i] - shown[i]) < 0.003f) shown[i] = buf[i];
-                    else moving = true;
-                }
-            }
-            if (moving) repaint();
-            return moving;
         }
 
         public void setAccent(Color c, boolean isDark) {
@@ -146,9 +136,25 @@ public final class Glass {
 
         public void push(float v) {
             buf[head] = v;
+            if (size == 0) shown[head] = v;
             head = (head + 1) % buf.length;
             if (size < buf.length) size++;
-            repaint();
+            lastSampleMs = System.currentTimeMillis();
+        }
+
+        /**
+         * 数值缓动 + 曲线按时间连续滚动。
+         * 曲线每帧都在动，所以这里始终需要重绘（只重绘这一小块）。
+         */
+        public boolean tick() {
+            for (int i = 0; i < buf.length; i++) {
+                if (shown[i] != buf[i]) {
+                    shown[i] += (buf[i] - shown[i]) * 0.25f;
+                    if (Math.abs(buf[i] - shown[i]) < 0.003f) shown[i] = buf[i];
+                }
+            }
+            if (size > 0) repaint();
+            return size > 0;
         }
 
         @Override protected void paintComponent(Graphics g) {
@@ -161,32 +167,48 @@ public final class Glass {
             g2.setStroke(new BasicStroke(1f));
             g2.draw(new Line2D.Double(0, h - 1.5, w, h - 1.5));
 
-            if (size >= 2) {
+            if (size > 0) {
+                double spacing = (w - 4) / (double) window;
+                double age = (System.currentTimeMillis() - lastSampleMs) / intervalMs;
                 Path2D line = new Path2D.Double();
                 Path2D area = new Path2D.Double();
                 boolean first = true;
-                for (int i = 0; i < size; i++) {
-                    float v = shown[(head - size + i + buf.length * 2) % buf.length];
-                    // 最新采样在右端，左边留空（跟监控面板一致）
-                    double x = w - 3 - (double) (size - 1 - i) / (buf.length - 1) * (w - 3);
-                    double y = h - 3 - Math.max(0, Math.min(1, v)) * (h - 7);
-                    if (first) { line.moveTo(x, y); area.moveTo(x, h); area.lineTo(x, y); first = false; }
-                    else { line.lineTo(x, y); area.lineTo(x, y); }
+                double firstX = 0, lastX = 0, headX = 0, headY = 0;
+                for (int j = 0; j < size; j++) {
+                    float v = shown[(head - size + j + buf.length * 2) % buf.length];
+                    double x = w - 2 - (age + (size - 1 - j)) * spacing;
+                    if (x < -2) continue;
+                    double vv = Math.max(0, Math.min(1, v));
+                    double y = h - 3 - vv * (h - 7);
+                    if (first) {
+                        firstX = x;
+                        line.moveTo(x, y);
+                        area.moveTo(x, h);
+                        area.lineTo(x, y);
+                        first = false;
+                    } else {
+                        line.lineTo(x, y);
+                        area.lineTo(x, y);
+                    }
+                    lastX = x;
+                    if (j == size - 1) { headX = x; headY = y; }
                 }
-                area.lineTo(w - 1.5, h);
-                area.closePath();
-                g2.setPaint(new GradientPaint(0, 0, new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 70),
-                        0, h, new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 0)));
-                g2.fill(area);
-                g2.setColor(accent);
-                g2.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                g2.draw(line);
-                float last = shown[(head - 1 + buf.length) % buf.length];
-                double lx = w - 1.5, ly = h - 3 - Math.max(0, Math.min(1, last)) * (h - 7);
-                g2.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 90));
-                g2.fill(new Ellipse2D.Double(lx - 4, ly - 4, 8, 8));
-                g2.setColor(accent);
-                g2.fill(new Ellipse2D.Double(lx - 2, ly - 2, 4, 4));
+                if (!first) {
+                    area.lineTo(lastX, h);
+                    area.lineTo(firstX, h);
+                    area.closePath();
+                    g2.setPaint(new GradientPaint(0, 0, new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 70),
+                            0, h, new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 0)));
+                    g2.fill(area);
+                    g2.setColor(accent);
+                    g2.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    g2.draw(line);
+                    // 最新采样点的光标
+                    g2.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 90));
+                    g2.fill(new Ellipse2D.Double(headX - 4, headY - 4, 8, 8));
+                    g2.setColor(accent);
+                    g2.fill(new Ellipse2D.Double(headX - 2, headY - 2, 4, 4));
+                }
             }
             g2.dispose();
         }
