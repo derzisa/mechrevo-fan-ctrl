@@ -18,11 +18,6 @@ public final class Glass {
 
     private Glass() {}
 
-    /** 当前主题。深色 = 半透明白玻璃，浅色 = 不透明白瓷。 */
-    public static boolean dark = true;
-
-    public static void setTheme(boolean d) { dark = d; }
-
     private static Color alpha(Color c, int a) {
         return new Color(c.getRed(), c.getGreen(), c.getBlue(), a);
     }
@@ -36,30 +31,30 @@ public final class Glass {
      * 半透明的表面叠在已画好的像素上，局部重绘时就会拼出一块块矩形，
      * 换主题时旧像素还会从底下透出来。实心面板最省心也最干净。
      */
-    public static void paintCard(Graphics2D g2, Rectangle2D r, double radius) {
+    public static void paintCard(Graphics2D g2, Rectangle2D r, double radius, Theme t) {
         RoundRectangle2D shape = new RoundRectangle2D.Double(
                 r.getX(), r.getY(), r.getWidth(), r.getHeight(), radius, radius);
 
         // 表面是**不透明**的竖向渐变：不透明才谈得上「局部重绘不会拼出色块」，
         // 渐变本身没问题（上浅下深＝受光）。
         g2.setPaint(new GradientPaint(
-                (float) r.getX(), (float) r.getY(), dark ? new Color(0x27, 0x27, 0x31) : new Color(0xFF, 0xFF, 0xFF),
-                (float) r.getX(), (float) (r.getY() + r.getHeight()), dark ? new Color(0x1E, 0x1E, 0x27) : new Color(0xF5, 0xF8, 0xFD)));
+                (float) r.getX(), (float) r.getY(), t.dark ? new Color(0x27, 0x27, 0x31) : new Color(0xFF, 0xFF, 0xFF),
+                (float) r.getX(), (float) (r.getY() + r.getHeight()), t.dark ? new Color(0x1E, 0x1E, 0x27) : new Color(0xF5, 0xF8, 0xFD)));
         g2.fill(shape);
 
         g2.setStroke(new BasicStroke(1f));
         // 顶部内高光：光从上方来
-        if (dark) {
+        if (t.dark) {
             g2.setColor(new Color(0x36, 0x36, 0x44));
             g2.draw(new Line2D.Double(r.getX() + radius * 0.7, r.getY() + 1.2,
                     r.getMaxX() - radius * 0.7, r.getY() + 1.2));
         }
         // 底部内阴影：底边背光
-        g2.setColor(dark ? new Color(0x14, 0x14, 0x1B) : new Color(0xE8, 0xEE, 0xF7));
+        g2.setColor(t.dark ? new Color(0x14, 0x14, 0x1B) : new Color(0xE8, 0xEE, 0xF7));
         g2.draw(new Line2D.Double(r.getX() + radius * 0.7, r.getMaxY() - 1.2,
                 r.getMaxX() - radius * 0.7, r.getMaxY() - 1.2));
         // 外描边
-        g2.setColor(dark ? new Color(0x34, 0x34, 0x40) : new Color(0xE1, 0xE7, 0xF1));
+        g2.setColor(t.dark ? new Color(0x34, 0x34, 0x40) : new Color(0xE1, 0xE7, 0xF1));
         g2.draw(shape);
     }
 
@@ -68,14 +63,14 @@ public final class Glass {
      * 注意：drawString 带描边时只画轮廓（字是空心的），要做实心渐变字
      * 必须拿 GlyphVector 的 outline 来 fill。
      */
-    public static void glowText(Graphics2D g2, String s, int x, int y, Paint paint, Color glowColor) {
+    public static void glowText(Graphics2D g2, String s, int x, int y, Paint paint, Color glowColor, Theme t) {
         if (s == null || s.isEmpty()) return;
         java.awt.font.GlyphVector gv = g2.getFont().createGlyphVector(g2.getFontRenderContext(), s);
         Shape outline = gv.getOutline();
         Graphics2D g3 = (Graphics2D) g2.create();
         g3.translate(x, y);
         if (glowColor != null) {
-            int ga = dark ? 22 : 16;
+            int ga = t.dark ? 22 : 16;
             g3.setColor(alpha(glowColor, ga));
             for (int i = 5; i >= 1; i--) {
                 g3.translate(0, i * 0.8);
@@ -89,7 +84,7 @@ public final class Glass {
     }
 
     /** 圆形玻璃按钮：外圈高光 + 中心柔光。 */
-    public static void paintDisc(Graphics2D g2, double cx, double cy, double radius, Color tint, boolean glow) {
+    public static void paintDisc(Graphics2D g2, double cx, double cy, double radius, Color tint, boolean glow, Theme t) {
         if (glow) {
             g2.setStroke(new BasicStroke(2.2f));
             for (int i = 3; i >= 1; i--) {
@@ -99,7 +94,7 @@ public final class Glass {
             }
         }
         Ellipse2D disc = new Ellipse2D.Double(cx - radius, cy - radius, radius * 2, radius * 2);
-        if (dark) {
+        if (t.dark) {
             g2.setPaint(new GradientPaint(
                     (float) (cx - radius * 0.5), (float) (cy - radius * 0.7), new Color(255, 255, 255, 52),
                     (float) cx, (float) (cy + radius), new Color(255, 255, 255, 14)));
@@ -141,7 +136,7 @@ public final class Glass {
         private final long[] ts;        // 每个样本的时间戳
         private int head = 0, size = 0;
         private Color accent = new Color(0xFF6B5E);
-        private boolean dark = true;
+        private Theme theme = Theme.DARK;
 
         private static final int WINDOW = 40;            // 窗口样本数（40 × 1.5s = 60 秒）
         private static final double INTERVAL_MS = 1500; // 采样间隔
@@ -159,9 +154,9 @@ public final class Glass {
             setOpaque(false);
         }
 
-        public void setAccent(Color c, boolean isDark) {
+        public void setAccent(Color c, Theme t) {
             this.accent = c;
-            this.dark = isDark;
+            this.theme = t;
             repaint();
         }
 
@@ -215,13 +210,13 @@ public final class Glass {
 
             // 极淡的横向网格（25% / 50% / 75%），给图表一个纵向刻度的暗示
             g2.setStroke(new BasicStroke(1f));
-            g2.setColor(dark ? new Color(255, 255, 255, 12) : new Color(0xE6, 0xEB, 0xF4));
+            g2.setColor(theme.dark ? new Color(255, 255, 255, 12) : new Color(0xE6, 0xEB, 0xF4));
             for (int i = 1; i <= 3; i++) {
                 double gy = Math.round(h - 6 - (i / 4.0) * (h - 12)) + 0.5;
                 g2.draw(new Line2D.Double(0, gy, w, gy));
             }
             // 0% 基线
-            g2.setColor(dark ? new Color(255, 255, 255, 18) : new Color(0xDC, 0xE3, 0xEE));
+            g2.setColor(theme.dark ? new Color(255, 255, 255, 18) : new Color(0xDC, 0xE3, 0xEE));
             g2.draw(new Line2D.Double(0, Math.round(h - 6) + 0.5, w, Math.round(h - 6) + 0.5));
             int n = collect(g2, w, h);
             if (n >= 1) {
@@ -241,7 +236,7 @@ public final class Glass {
                     // 柔光带：沿着曲线的一条粗描边。
                     // 不用「面积填充」——填充出来的区域是带直角的矩形，贴在卡片上像块补丁。
                     g2.setStroke(new BasicStroke(9f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND));
-                    g2.setColor(alpha(accent, (int) (a * (dark ? 34 : 26))));
+                    g2.setColor(alpha(accent, (int) (a * (theme.dark ? 34 : 26))));
                     g2.draw(sp);
                     g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND));
                     g2.setColor(alpha(accent, (int) (a * 255)));
