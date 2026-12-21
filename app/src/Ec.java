@@ -48,6 +48,12 @@ public class Ec implements AutoCloseable {
     public static final int BIT_CUSTOMER_LIGHT = 0x40;
     public static final int BIT_BOOST = 0x40;
 
+    // ---- 曲线表区（参考实现，GUI 当前不调用）----
+    // ⚠️ 图形界面已移除「自定义转速」功能：EC 直写曲线会和官方 GCUService
+    // 抢控制权，实测抢不过（官方会把曲线改回默认值）。下面这些地址以及
+    // constantCurve() / arm() / writeCurve() 只作协议参考与实验使用
+    // （见 python/exp_custom.py）。它们完整记录了协议细节：门控位、
+    // 0x727 隐藏解锁位、以及「曲线首点必须为 0」这条硬性规则。
     public static final int ADDR_CPU_TBL_DUTY0 = 0xF20;
     public static final int ADDR_GPU_TBL_DUTY0 = 0xF50;
     public static final int TBL_POINTS = 16;
@@ -266,6 +272,7 @@ public class Ec implements AutoCloseable {
     }
 
     // ==================== 控制序列 ====================
+    // 以下 arm() / writeCurve() 属于「自定义曲线」参考实现，GUI 当前不调用。
     /**
      * 武装门控并解锁曲线写入。
      * 关键：0x727 bit6 是隐藏解锁位。冷启动后为 0，

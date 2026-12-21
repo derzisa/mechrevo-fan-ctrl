@@ -71,6 +71,8 @@ public class FanControl extends JFrame {
     private JWindow trayGlass;      // 全屏透明玻璃窗，负责"点外部关闭"
     private TrayPopup trayPopup;
     private static long menuGuardUntil = 0;   // 吞咽窗截止时间：过滤合成点击
+    private java.awt.Point trayPressPoint;   // 右键按下时的指针位置（用于识别拖拽）
+    private long trayPressAt = 0;            // 右键按下时刻
 
     private PrintWriter logFile;
 
@@ -236,7 +238,8 @@ public class FanControl extends JFrame {
         private void writeFile(String line) {
             if (logFile == null) return;
             try {
-                logFile.print(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")) + " " + line);
+                // line 自带 HH:mm:ss，这里只补日期，避免出现 "2026-12-22 00:49:24 00:49:24" 这种重复时间戳
+                logFile.print(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd")) + " " + line);
                 logFile.flush();
             } catch (Exception ignored) {}
         }
@@ -670,8 +673,25 @@ public class FanControl extends JFrame {
                 restoreWindow();
             });
             trayIcon.addMouseListener(new MouseAdapter() {
-                @Override public void mousePressed(MouseEvent e) { if (isRight(e)) showTrayMenu(); }
-                @Override public void mouseReleased(MouseEvent e) { if (isRight(e)) showTrayMenu(); }
+                @Override public void mousePressed(MouseEvent e) {
+                    if (!isRight(e)) return;
+                    // 只记录，不弹菜单：Windows 通知区域图标支持拖拽排序，
+                    // 按下即弹菜单会和系统的拖拽手势打架（图标跟着光标走、菜单还盖在上面）。
+                    trayPressPoint = java.awt.MouseInfo.getPointerInfo().getLocation();
+                    trayPressAt = System.currentTimeMillis();
+                }
+                @Override public void mouseReleased(MouseEvent e) {
+                    if (!isRight(e)) return;
+                    // 指针按下后明显移动 = 用户在拖拽图标（排序 / 拖进隐藏栏），不弹菜单
+                    if (trayPressPoint != null) {
+                        java.awt.Point now = java.awt.MouseInfo.getPointerInfo().getLocation();
+                        if (now.distance(trayPressPoint) > 8) { trayPressPoint = null; return; }
+                    }
+                    // 长按也不算菜单点击
+                    if (System.currentTimeMillis() - trayPressAt > 900) { trayPressPoint = null; return; }
+                    trayPressPoint = null;
+                    showTrayMenu();
+                }
             });
             SystemTray.getSystemTray().add(trayIcon);
         } catch (Exception e) {
@@ -684,8 +704,9 @@ public class FanControl extends JFrame {
      *  1. 用 MouseInfo.getPointerInfo() 取真实光标位置 —— TrayIcon 的 MouseEvent
      *     坐标在 PerMonitorV2 + 托盘区并不可靠，会飘到屏幕角落。
      *  2. 全屏透明玻璃窗铺在所有屏幕上：点任何地方 = 菜单 + 玻璃一起收。
-     *  3. 右键按下/释放各触发一次：菜单已显示就直接返回，
-     *     否则第二次触发会把吞咽窗重置，导致"必须点两下"。
+     *  3. 菜单只在右键"松开"时弹：按下后指针明显移动说明用户在拖拽托盘图标
+     *     （Windows 自带的排序/拖进隐藏栏手势），此时不弹菜单，避免和系统抢手势。
+     *     已显示时直接返回，否则重复触发会把吞咽窗重置，导致"必须点两下"。
      */
     /** 只有右键弹菜单；左键走 ActionListener 打开主窗口。 */
     private boolean isRight(MouseEvent e) {

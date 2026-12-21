@@ -110,7 +110,9 @@ class EcAccess:
         self.last_error = "; ".join(errors)
         hint = ""
         if not is_admin():
-            hint = "（当前不是管理员权限，这通常是主因）"
+            # 实测多数机型不需要管理员权限即可读写 EC，官方驱动已对用户开放设备；
+            # 只有个别机器需要提权，这里只做提示，不当成必然原因。
+            hint = "（当前不是管理员权限；部分机型需要提权才能打开设备）"
         raise EcError(
             "无法打开 EC 驱动设备" + hint + "\n  " + self.last_error
         )
