@@ -45,15 +45,16 @@ public class FanControl extends JFrame {
         theme = Theme.of(dark);
     }
 
-    static final String UI = "Microsoft YaHei UI";
-    static final Font F_TITLE = new Font(UI, Font.BOLD, 15);
-    static final Font F_BODY  = new Font(UI, Font.PLAIN, 13);
-    static final Font F_SMALL = new Font(UI, Font.PLAIN, 12);
-    static final Font F_BOLD  = new Font(UI, Font.BOLD, 13);
-    static final Font F_BIG   = new Font("Consolas", Font.BOLD, 36);
-    static final Font F_MED   = new Font("Consolas", Font.BOLD, 20);
-    static final Font F_MINI  = new Font("Consolas", Font.PLAIN, 13);
-    static final Font F_UNIT  = new Font("Consolas", Font.BOLD, 20);   // 百分号等单位
+    // 字体是设计令牌，统一放在 UiFonts（深浅主题共用同一套字体，只有颜色不同）
+    static final String UI = UiFonts.UI;
+    static final Font F_TITLE = UiFonts.TITLE;
+    static final Font F_BODY  = UiFonts.BODY;
+    static final Font F_SMALL = UiFonts.SMALL;
+    static final Font F_BOLD  = UiFonts.BOLD;
+    static final Font F_BIG   = UiFonts.BIG;
+    static final Font F_MED   = UiFonts.MED;
+    static final Font F_MINI  = UiFonts.MINI;
+    static final Font F_UNIT  = UiFonts.UNIT;
 
     // ==================== 状态 ====================
     private Ec ec;
@@ -237,7 +238,7 @@ public class FanControl extends JFrame {
 
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
         right.setOpaque(false);
-        themeBtn = new ThemeToggle();
+        themeBtn = new ThemeToggle(theme);
         themeBtn.addActionListener(e -> toggleTheme());
         right.add(themeBtn);
         right.add(windowButton("min", this::hideToTray));
@@ -327,8 +328,8 @@ public class FanControl extends JFrame {
         Glass.Sparkline ns2 = new Glass.Sparkline(60);
         if (gpuSpark != null) ns2.copyHistory(gpuSpark);
         gpuSpark = ns2;
-        cpuCard = new MetricCard("CPU 风扇", new Color(0xFF6B5E), cpuSpark);
-        gpuCard = new MetricCard("GPU 风扇", new Color(0x56C7FF), gpuSpark);
+        cpuCard = new MetricCard(theme, "CPU 风扇", new Color(0xFF6B5E), cpuSpark);
+        gpuCard = new MetricCard(theme, "GPU 风扇", new Color(0x56C7FF), gpuSpark);
         cards.add(cpuCard);
         cards.add(gpuCard);
         gbc.gridx = 0; gbc.gridy = 0;
@@ -360,7 +361,7 @@ public class FanControl extends JFrame {
         body.add(modeRow, gbc);
 
         // ---- 强冷按钮 ----
-        toggle = new RoundToggle();
+        toggle = new RoundToggle(theme);
         toggle.addActionListener(e -> onToggleBoost());
         JPanel btnWrap = new JPanel(new GridBagLayout());
         btnWrap.setOpaque(false);
@@ -391,14 +392,14 @@ public class FanControl extends JFrame {
 
         JPanel row1 = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
         row1.setOpaque(false);
-        chkAuto = new Check("自动温控", theme.ctrl, true);
+        chkAuto = new Check(theme, "自动温控", theme.ctrl, true);
         row1.add(chkAuto);
         row1.add(miniLabel("≥"));
-        spOn = new NumStepper(75, 30, 95, 5);
+        spOn = new NumStepper(theme, 75, 30, 95, 5);
         row1.add(spOn);
         row1.add(miniLabel("\u00B0C 开启"));
         row1.add(miniLabel("≤"));
-        spOff = new NumStepper(60, 30, 95, 5);
+        spOff = new NumStepper(theme, 60, 30, 95, 5);
         row1.add(spOff);
         row1.add(miniLabel("\u00B0C 关闭"));
         auto.add(row1);
@@ -410,7 +411,7 @@ public class FanControl extends JFrame {
         lblHot.setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
         auto.add(lblHot);
 
-        chkKeep = new Check("强冷被官方改回时自动重开", theme.hot, false);
+        chkKeep = new Check(theme, "强冷被官方改回时自动重开", theme.hot, false);
         chkKeep.setSelected(true);
         chkKeep.setAlignmentX(Component.CENTER_ALIGNMENT);
         chkKeep.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
@@ -479,466 +480,11 @@ public class FanControl extends JFrame {
         return body;
     }
 
-    /** 自绘复选框：圆角方块 + 对勾。系统原生方块在浅色底上又脏又方。 */
-    class Check extends JCheckBox {
-        private final Color accent;
-        Check(String text, Color accent, boolean bold) {
-            super(text);
-            this.accent = accent;
-            setOpaque(false);
-            setFocusPainted(false);
-            setFont(bold ? F_BOLD : F_SMALL);
-            setForeground(bold ? theme.fg : theme.dim);
-            setCursor(new Cursor(Cursor.HAND_CURSOR));
-            setBackground(new Color(0, 0, 0, 0));
-            FontMetrics fm = getFontMetrics(getFont());
-            setPreferredSize(new Dimension(fm.stringWidth(text) + 26, 22));
-        }
-        @Override protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            int s = 16, y = (getHeight() - s) / 2;
-            RoundRectangle2D box = new RoundRectangle2D.Double(0.5, y + 0.5, s - 1, s - 1, 5, 5);
-            if (isSelected()) {
-                g2.setColor(accent);
-                g2.fill(box);
-                g2.setColor(Color.WHITE);
-                g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                g2.draw(new Line2D.Double(4, y + 8.2, 6.7, y + 11));
-                g2.draw(new Line2D.Double(6.7, y + 11, 12, y + 5));
-            } else {
-                g2.setColor(theme.dark ? new Color(0x2C, 0x2C, 0x37) : new Color(255, 255, 255, 255));
-                g2.fill(box);
-                g2.setColor(theme.dark ? new Color(0x44, 0x44, 0x52) : new Color(0xC6, 0xD0, 0xE0));
-                g2.setStroke(new BasicStroke(1.2f));
-                g2.draw(box);
-            }
-            g2.setFont(getFont());
-            g2.setColor(getForeground());
-            FontMetrics fm = g2.getFontMetrics();
-            g2.drawString(getText(), s + 8, (getHeight() + fm.getAscent()) / 2 - 1);
-            g2.dispose();
-        }
-    }
-
-    /** 自绘数值步进器：圆角输入框 + 右侧上下小箭头（原生 Spinner 外观太脏）。 */
-    class NumStepper extends JComponent {
-        private int value;
-        private final int min, max, step;
-        private boolean overUp, overDown;
-
-        NumStepper(int v, int min, int max, int step) {
-            this.value = v; this.min = min; this.max = max; this.step = step;
-            setPreferredSize(new Dimension(58, 28));
-            setFont(F_BOLD);
-            setCursor(new Cursor(Cursor.HAND_CURSOR));
-            addMouseListener(new MouseAdapter() {
-                @Override public void mousePressed(MouseEvent e) {
-                    int z = zoneAt(e.getX(), e.getY());
-                    if (z == 1) setValue(value + step);
-                    else if (z == 2) setValue(value - step);
-                }
-                @Override public void mouseExited(MouseEvent e) {
-                    overUp = overDown = false; repaint();
-                }
-            });
-            addMouseMotionListener(new MouseMotionAdapter() {
-                @Override public void mouseMoved(MouseEvent e) {
-                    int z = zoneAt(e.getX(), e.getY());
-                    boolean up = z == 1, dn = z == 2;
-                    if (up != overUp || dn != overDown) { overUp = up; overDown = dn; repaint(); }
-                }
-            });
-        }
-
-        private int zoneAt(int x, int y) {
-            if (x < getWidth() - 18) return 0;
-            return y < getHeight() / 2 ? 1 : 2;
-        }
-
-        int getValue() { return value; }
-
-        void setValue(int v) {
-            int nv = Math.max(min, Math.min(max, v));
-            if (nv != value) { value = nv; repaint(); }
-        }
-
-        private void chevron(Graphics2D g2, double cx, double cy, boolean up, boolean hot) {
-            g2.setColor(hot ? theme.ctrl : theme.dim);
-            g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            double d = up ? -1 : 1;
-            g2.draw(new Line2D.Double(cx - 3.2, cy + d * 1.3, cx, cy - d * 1.3));
-            g2.draw(new Line2D.Double(cx, cy - d * 1.3, cx + 3.2, cy + d * 1.3));
-        }
-
-        @Override protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            int w = getWidth(), h = getHeight();
-            RoundRectangle2D rr = new RoundRectangle2D.Double(0.5, 0.5, w - 1, h - 1, 8, 8);
-            g2.setColor(theme.dark ? new Color(0x2C, 0x2C, 0x37) : new Color(255, 255, 255, 255));
-            g2.fill(rr);
-            g2.setColor(theme.dark ? new Color(0x44, 0x44, 0x52) : new Color(0xD5, 0xDD, 0xEB));
-            g2.setStroke(new BasicStroke(1f));
-            g2.draw(rr);
-            g2.setFont(F_BOLD);
-            g2.setColor(theme.fg);
-            FontMetrics fm = g2.getFontMetrics();
-            String s = String.valueOf(value);
-            g2.drawString(s, Math.max(4, (w - 18 - fm.stringWidth(s)) / 2), (h + fm.getAscent()) / 2 - 1);
-            chevron(g2, w - 9, h / 2.0 - 5.5, true, overUp);
-            chevron(g2, w - 9, h / 2.0 + 5.5, false, overDown);
-            g2.dispose();
-        }
-    }
-
     private JLabel miniLabel(String s) {
         JLabel l = new JLabel(s);
         l.setFont(F_SMALL);
         l.setForeground(theme.dim);
         return l;
-    }
-
-    // ==================== 指标卡 ====================
-    /**
-     * 指标卡：整块自绘 —— 玻璃底 + 顶部高光 + 柔和投影 + 渐变发光大数字 + 实时走势曲线。
-     * 用 JLabel 做不到渐变文字和曲线，所以这块直接画。
-     */
-    class MetricCard extends JPanel {
-        private final String title;
-        private final Color accent;
-        private String duty = "— %", rpm = "— RPM", temp = "—", load = "—";
-        private final Glass.Sparkline spark;
-        private final NumberView number;
-
-        MetricCard(String title, Color accent, Glass.Sparkline spark) {
-            this.title = title;
-            this.accent = accent;
-            this.spark = spark;
-            setOpaque(false);
-            setPreferredSize(new Dimension(0, 186));
-            add(spark);            // 曲线作为子组件，才能正常参与绘制
-            spark.setAccent(accent, theme);
-            number = new NumberView(accent);
-            add(number);
-        }
-
-        void setValues(FanMetrics.Reading r) {
-            this.duty = r.duty >= 0 ? r.duty + " %" : "— %";
-            this.rpm = r.rpm >= 0 ? r.rpm + " RPM" : "— RPM";
-            this.temp = r.temp >= 0 ? r.temp + " °C" : "—";
-            this.load = r.usage >= 0 ? r.usage + " %" : "—";
-            number.setTarget(r.duty);
-            repaint();
-        }
-
-        void pushSample(double dutyPct) {
-            if (dutyPct >= 0) spark.push((float) (dutyPct / 100.0));
-        }
-
-        @Override public void doLayout() {
-            int w = getWidth(), h = getHeight();
-            // 大数字靠左，右边 104px 让给「温度 / 占用」两行
-            number.setBounds(16, 28, Math.max(40, w - 120), 52);
-            // 曲线区：固定 0~100% 纵轴，贴顶是正常的，不要留一大片空白
-            spark.setBounds(18, 112, Math.max(10, w - 36), 56);
-        }
-
-        /** 一次动画推进：数字缓动 + 曲线缓动。返回是否还在动。 */
-        boolean tick() {
-            boolean a = number.tick();
-            boolean b = spark.tick();
-            return a || b;
-        }
-
-        @Override protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            int w = getWidth(), h = getHeight();
-            // 实心面板：局部重绘时被覆盖的永远是同一块底色，不会拼出色块
-            Glass.paintCard(g2, new Rectangle2D.Double(1, 1, w - 2, h - 2), 20, theme);
-
-            int x = 20;
-            g2.setFont(F_SMALL);
-            g2.setColor(theme.dim);
-            g2.drawString(title, x, 26);
-
-            g2.setFont(F_MED);
-            g2.setColor(theme.dim);
-            g2.drawString(rpm, x, 104);
-
-            // 右上角：温度 / 占用，数值右对齐
-            int rx = getWidth() - 20;
-            g2.setFont(F_SMALL);
-            FontMetrics fs = g2.getFontMetrics();
-            g2.setColor(theme.subtle);
-            int lw = fs.stringWidth("温度");
-            int vw = fs.stringWidth(temp);
-            g2.drawString("温度", rx - vw - 10 - lw, 58);
-            g2.setFont(F_BOLD);
-            g2.setColor(tempColor());
-            g2.drawString(temp, rx - g2.getFontMetrics().stringWidth(temp), 58);
-
-            g2.setFont(F_SMALL);
-            g2.setColor(theme.subtle);
-            lw = fs.stringWidth("占用");
-            vw = fs.stringWidth(load);
-            g2.drawString("占用", rx - vw - 10 - lw, 82);
-            g2.setFont(F_BOLD);
-            g2.setColor(theme.dim);
-            g2.drawString(load, rx - g2.getFontMetrics().stringWidth(load), 82);
-
-            g2.dispose();
-        }
-
-        /** 温度偏高时用暖色提醒。 */
-        private Color tempColor() {
-            try {
-                int t = Integer.parseInt(temp.replaceAll("[^0-9]", ""));
-                if (t >= 85) return new Color(0xFF6B5E);
-                if (t >= 75) return new Color(0xE0A33E);
-            } catch (Exception ignored) {}
-            return theme.dim;
-        }
-
-    }
-
-    /** 两个颜色按比例混合（给渐变文字用）。 */
-    static Color mix(Color a, Color b, float t) {
-        return new Color(
-                (int) (a.getRed() + (b.getRed() - a.getRed()) * t),
-                (int) (a.getGreen() + (b.getGreen() - a.getGreen()) * t),
-                (int) (a.getBlue() + (b.getBlue() - a.getBlue()) * t));
-    }
-
-    static Color blend(Color a, Color b, float t) {
-        return mix(a, b, t);
-    }
-
-    /**
-     * 大数字视图：渐变实心字 + 外发光。
-     * 独立成组件，数值缓动时只重绘这一小块，不牵动整张卡片。
-     */
-    class NumberView extends JComponent {
-        private final Color accent;
-        private double value = -1, target = -1;
-
-        NumberView(Color accent) {
-            this.accent = accent;
-            setFont(F_BIG);
-        }
-
-        void setTarget(double v) {
-            if (v < 0) { value = target = -1; repaint(); return; }
-            if (target < 0) { value = target = v; repaint(); return; }
-            target = v;
-        }
-
-        /** 缓动一步，返回是否还在动。 */
-        boolean tick() {
-            if (value < 0 || target < 0) return false;
-            double diff = target - value;
-            if (Math.abs(diff) < 0.05) {
-                if (value != target) { value = target; repaint(); }
-                return false;
-            }
-            value += diff * 0.25;
-            repaint();
-            return true;
-        }
-
-        @Override protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-
-            // 数字和单位分字号、基线对齐：同字号同粗细会显得散，
-            // 中间也不靠空格分隔 —— 空格在等宽字体里是一整格，视觉上更松。
-            boolean hasValue = value >= 0;
-            String num = hasValue ? String.valueOf(Math.round(value * 10.0) / 10.0) : "—";
-
-            g2.setFont(F_BIG);
-            FontMetrics fmBig = g2.getFontMetrics();
-            int wNum = fmBig.stringWidth(num);
-            int baseY = fmBig.getAscent();
-
-            g2.setFont(F_UNIT);
-            FontMetrics fmUnit = g2.getFontMetrics();
-            String unit = hasValue ? "%" : "";
-            int wUnit = fmUnit.stringWidth(unit);
-
-            final int gap = 3;                 // 数字与单位的视觉间距
-            int total = wNum + (hasValue ? gap + wUnit : 0);
-
-            // 渐变横跨整个「数字 + 单位」，两部分读起来是一个整体
-            Paint grad = new GradientPaint(0, 0, accent, Math.max(1, total), 0,
-                    mix(accent, theme.fg, theme.dark ? 0.5f : 0.28f));
-
-            g2.setFont(F_BIG);
-            Glass.glowText(g2, num, 0, baseY, grad, accent, theme);
-            if (hasValue) {
-                g2.setFont(F_UNIT);
-                Glass.glowText(g2, unit, wNum + gap, baseY, grad, accent, theme);
-            }
-            g2.dispose();
-        }
-    }
-    // ==================== 主题按钮 ====================
-    class ThemeToggle extends JButton {
-        private boolean hover = false;
-        ThemeToggle() {
-            setPreferredSize(new Dimension(30, 26));
-            setContentAreaFilled(false);
-            setBorderPainted(false);
-            setFocusPainted(false);
-            setOpaque(false);
-            setCursor(new Cursor(Cursor.HAND_CURSOR));
-            setToolTipText("切换深色 / 浅色主题");
-            addMouseListener(new MouseAdapter() {
-                @Override public void mouseEntered(MouseEvent e) { hover = true;  repaint(); }
-                @Override public void mouseExited (MouseEvent e) { hover = false; repaint(); }
-            });
-        }
-        @Override protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            int s = 15, x = (getWidth() - s) / 2, y = (getHeight() - s) / 2;
-            if (theme.dark) {
-                java.awt.geom.Area a = new java.awt.geom.Area(new Ellipse2D.Double(x, y, s, s));
-                a.subtract(new java.awt.geom.Area(new Ellipse2D.Double(x + s * 0.45, y - s * 0.2, s * 0.9, s * 0.9)));
-                g2.setColor(hover ? theme.fg : theme.dim);
-                g2.fill(a);
-            } else {
-                g2.setColor(hover ? new Color(0xF2, 0xA9, 0x3B) : new Color(0xE8, 0xA3, 0x3D));
-                g2.fill(new Ellipse2D.Double(x + 3.5, y + 3.5, s - 7, s - 7));
-                g2.setStroke(new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                for (int i = 0; i < 8; i++) {
-                    double a2 = Math.toRadians(i * 45.0);
-                    double r1 = s * 0.44, r2 = s * 0.62;
-                    g2.draw(new java.awt.geom.Line2D.Double(
-                            x + s / 2.0 + r1 * Math.cos(a2), y + s / 2.0 + r1 * Math.sin(a2),
-                            x + s / 2.0 + r2 * Math.cos(a2), y + s / 2.0 + r2 * Math.sin(a2)));
-                }
-            }
-            g2.dispose();
-        }
-    }
-
-    // ==================== 强冷开关 ====================
-    class RoundToggle extends JButton {
-        private boolean on = false;
-        private boolean hover = false;
-        private boolean pressed = false;
-        private double phase = 0;
-        private java.awt.image.BufferedImage body;
-        private int bodyW = 0, bodyH = 0;
-        private boolean bodyOn = false, bodyHover = false, bodyPressed = false;
-
-        RoundToggle() {
-            setText(null);
-            setContentAreaFilled(false);
-            setFocusPainted(false);
-            setBorderPainted(false);
-            setOpaque(false);
-            setCursor(new Cursor(Cursor.HAND_CURSOR));
-            setPreferredSize(new Dimension(158, 158));
-            setMaximumSize(new Dimension(158, 158));
-            // 不抢键盘焦点：焦点落在按钮上时按住空格会连续触发动作
-            setFocusable(false);
-            addMouseListener(new MouseAdapter() {
-                @Override public void mouseEntered(MouseEvent e) { hover = true;  repaint(); }
-                @Override public void mouseExited (MouseEvent e) { hover = false; repaint(); }
-                @Override public void mousePressed(MouseEvent e) { pressed = true;  repaint(); }
-                @Override public void mouseReleased(MouseEvent e){ pressed = false; repaint(); }
-            });
-        }
-
-        void setOn(boolean v) { this.on = v; repaint(); }
-
-        /** 呼吸辉光：开启时辉光半径随时间起伏。 */
-        boolean tick() {
-            if (!on) return false;
-            phase += 0.06;
-            if (phase > Math.PI * 2) phase -= Math.PI * 2;
-            repaint();
-            return true;
-        }
-
-        // 只画自己，不走 LAF 的按钮绘制（否则悬停时会留下一个方框残影）
-        @Override public void paint(Graphics g) { paintComponent(g); }
-
-        @Override protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            int w = getWidth(), h = getHeight();
-            int size = Math.min(w, h) - 10;
-            double cx = w / 2.0, cy = h / 2.0;
-            double r = size / 2.0;
-
-            // 呼吸辉光：只画几圈描边，很便宜
-            if (on) {
-                double pulse = 1.0 + 0.05 * Math.sin(phase);
-                g2.setStroke(new BasicStroke(2.4f));
-                for (int i = 3; i >= 1; i--) {
-                    g2.setColor(new Color(theme.hot.getRed(), theme.hot.getGreen(), theme.hot.getBlue(), 22 - i * 5));
-                    double rr = (r + 6) * pulse + i * 4;
-                    g2.draw(new Ellipse2D.Double(cx - rr, cy - rr, rr * 2, rr * 2));
-                }
-            }
-
-            // 主体（圆盘渐变 + 图标 + 文字）缓存成位图：动画帧只 blit
-            ensureBody(w, h);
-            if (body != null) g2.drawImage(body, 0, 0, null);
-            g2.dispose();
-        }
-
-        /** 按钮主体位图缓存。状态或尺寸变了才重画。 */
-        private void ensureBody(int w, int h) {
-            if (body != null && bodyW == w && bodyH == h
-                    && bodyOn == on && bodyHover == hover && bodyPressed == pressed) return;
-            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(
-                    Math.max(1, w), Math.max(1, h), java.awt.image.BufferedImage.TYPE_INT_ARGB);
-            Graphics2D g2 = img.createGraphics();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            int size = Math.min(w, h) - 10;
-            double cx = w / 2.0, cy = h / 2.0;
-            double r = size / 2.0;
-
-            if (on) {
-                Glass.paintDisc(g2, cx, cy, r, theme.hot, false, theme);
-                Paint p2 = new java.awt.RadialGradientPaint(
-                        (float) (cx - r * 0.25), (float) (cy - r * 0.3), (float) (r * 1.5),
-                        new float[]{0f, 1f}, new Color[]{new Color(0xFF, 0x8A, 0x78), theme.hotDark});
-                g2.setPaint(p2);
-                g2.fill(new Ellipse2D.Double(cx - r, cy - r, r * 2, r * 2));
-            } else {
-                Glass.paintDisc(g2, cx, cy, r, new Color(255, 255, 255), false, theme);
-                if (pressed || hover) {
-                    g2.setColor(new Color(255, 255, 255, pressed ? 26 : 16));
-                    g2.fill(new Ellipse2D.Double(cx - r, cy - r, r * 2, r * 2));
-                }
-            }
-
-            int iconSize = 52;
-            g2.drawImage(FanGlyph.fan(iconSize, on ? new Color(0xFF, 0xF0, 0xEC) : theme.fg, false),
-                    (int) (cx - iconSize / 2), (int) (cy - iconSize / 2 - 16), null);
-
-            g2.setFont(new Font(UI, Font.BOLD, 22));
-            g2.setColor(on ? Color.WHITE : theme.fg);
-            FontMetrics fm = g2.getFontMetrics();
-            g2.drawString("强冷", (int) (cx - fm.stringWidth("强冷") / 2f), (int) (cy + 22));
-
-            g2.setFont(new Font(UI, Font.PLAIN, 12));
-            g2.setColor(on ? new Color(255, 255, 255, 220) : theme.dim);
-            String tip = on ? "运行中 · 点击关闭" : "点击开启";
-            fm = g2.getFontMetrics();
-            g2.drawString(tip, (int) (cx - fm.stringWidth(tip) / 2f), (int) (cy + 44));
-            g2.dispose();
-
-            body = img; bodyW = w; bodyH = h;
-            bodyOn = on; bodyHover = hover; bodyPressed = pressed;
-        }
     }
 
     // ==================== 日志 ====================

@@ -11,6 +11,13 @@ app/
 ├── src/Theme.java           配色（不可变对象，显式传给各组件）
 ├── src/BoostController.java  强冷业务（开关/看门狗补回/自动温控/模式恢复）
 ├── src/FanMetrics.java      指标模型（采样 + GPU 占用率轮询）
+├── src/UiFonts.java         界面字体（设计令牌）
+├── src/MetricCard.java      指标卡（面板 + 大数字 + 曲线）
+├── src/NumberView.java      大数字视图（渐变实心字 + 缓动）
+├── src/RoundToggle.java     强冷开关（圆形按钮 + 呼吸辉光）
+├── src/ThemeToggle.java     主题切换按钮
+├── src/Check.java           自绘复选框
+├── src/NumStepper.java      自绘数值步进器
 ├── src/FanControl.java      界面与全部业务逻辑（强冷开关、看门狗、托盘菜单、主题）
 ├── packaging/               jpackage 用的 manifest（PerMonitorV2 DPI + UTF-8 代码页）
 │                            以及生成的 MechrevoFanControl.ico
@@ -43,9 +50,11 @@ app/
 
 ```bash
 cd app
-javac -encoding UTF-8 -d out src/Ec.java src/FanControl.java
+javac -encoding UTF-8 -d out src/*.java
 java --enable-native-access=ALL-UNNAMED -cp out FanControl
 ```
+
+> 源码文件变多后，编译命令一律用 `src/*.java` 通配，不用手写文件列表。
 
 ### 应用图标
 
@@ -140,7 +149,7 @@ jpackage --type app-image --name MechrevoFanControl --app-version 1.6.6 \
 
 ```bash
 cd app
-javac -encoding UTF-8 -d out src/Glass.java tests/TestSpark.java
+javac -encoding UTF-8 -d out src/Theme.java src/Glass.java tests/TestSpark.java
 java -Djava.awt.headless=true -cp out TestSpark
 ```
 

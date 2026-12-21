@@ -1,0 +1,110 @@
+import javax.swing.*;
+import java.awt.*;
+import java.awt.geom.Rectangle2D;
+
+/**
+ * 指标卡：整块自绘 —— 实心面板 + 渐变发光大数字 + 实时走势曲线。
+ *
+ * JLabel 做不到渐变文字和曲线，所以这块直接画。
+ */
+public class MetricCard extends JPanel {
+
+    private final Theme theme;
+    private final String title;
+    private final Color accent;
+    private String duty = "— %", rpm = "— RPM", temp = "—", load = "—";
+    private final Glass.Sparkline spark;
+    private final NumberView number;
+
+    public MetricCard(Theme theme, String title, Color accent, Glass.Sparkline spark) {
+        this.theme = theme;
+        this.title = title;
+        this.accent = accent;
+        this.spark = spark;
+        setOpaque(false);
+        setPreferredSize(new Dimension(0, 186));
+        add(spark);            // 曲线作为子组件，才能正常参与绘制
+        spark.setAccent(accent, theme);
+        number = new NumberView(theme, accent);
+        add(number);
+    }
+
+    public void setValues(FanMetrics.Reading r) {
+        this.duty = r.duty >= 0 ? r.duty + " %" : "— %";
+        this.rpm = r.rpm >= 0 ? r.rpm + " RPM" : "— RPM";
+        this.temp = r.temp >= 0 ? r.temp + " °C" : "—";
+        this.load = r.usage >= 0 ? r.usage + " %" : "—";
+        number.setTarget(r.duty);
+        repaint();
+    }
+
+    public void pushSample(double dutyPct) {
+        if (dutyPct >= 0) spark.push((float) (dutyPct / 100.0));
+    }
+
+    @Override public void doLayout() {
+        int w = getWidth(), h = getHeight();
+        // 大数字靠左，右边 104px 让给「温度 / 占用」两行
+        number.setBounds(16, 28, Math.max(40, w - 120), 52);
+        // 曲线区：固定 0~100% 纵轴，贴顶是正常的，不要留一大片空白
+        spark.setBounds(18, 112, Math.max(10, w - 36), 56);
+    }
+
+    /** 一次动画推进：数字缓动 + 曲线缓动。返回是否还在动。 */
+    public boolean tick() {
+        boolean a = number.tick();
+        boolean b = spark.tick();
+        return a || b;
+    }
+
+    @Override protected void paintComponent(Graphics g) {
+        Graphics2D g2 = (Graphics2D) g.create();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        int w = getWidth(), h = getHeight();
+        // 实心面板：局部重绘时被覆盖的永远是同一块底色，不会拼出色块
+        Glass.paintCard(g2, new Rectangle2D.Double(1, 1, w - 2, h - 2), 20, theme);
+
+        int x = 20;
+        g2.setFont(UiFonts.SMALL);
+        g2.setColor(theme.dim);
+        g2.drawString(title, x, 26);
+
+        g2.setFont(UiFonts.MED);
+        g2.setColor(theme.dim);
+        g2.drawString(rpm, x, 104);
+
+        // 右上角：温度 / 占用，数值右对齐
+        int rx = getWidth() - 20;
+        g2.setFont(UiFonts.SMALL);
+        FontMetrics fs = g2.getFontMetrics();
+        g2.setColor(theme.subtle);
+        int lw = fs.stringWidth("温度");
+        int vw = fs.stringWidth(temp);
+        g2.drawString("温度", rx - vw - 10 - lw, 58);
+        g2.setFont(UiFonts.BOLD);
+        g2.setColor(tempColor());
+        g2.drawString(temp, rx - g2.getFontMetrics().stringWidth(temp), 58);
+
+        g2.setFont(UiFonts.SMALL);
+        g2.setColor(theme.subtle);
+        lw = fs.stringWidth("占用");
+        vw = fs.stringWidth(load);
+        g2.drawString("占用", rx - vw - 10 - lw, 82);
+        g2.setFont(UiFonts.BOLD);
+        g2.setColor(theme.dim);
+        g2.drawString(load, rx - g2.getFontMetrics().stringWidth(load), 82);
+
+        g2.dispose();
+    }
+
+    /** 温度偏高时用暖色提醒。 */
+    private Color tempColor() {
+        try {
+            int t = Integer.parseInt(temp.replaceAll("[^0-9]", ""));
+            if (t >= 85) return new Color(0xFF6B5E);
+            if (t >= 75) return new Color(0xE0A33E);
+        } catch (Exception ignored) {}
+        return theme.dim;
+    }
+}

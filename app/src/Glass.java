@@ -18,6 +18,14 @@ public final class Glass {
 
     private Glass() {}
 
+    /** 两个颜色按比例混合（给渐变文字用）。 */
+    public static Color mix(Color a, Color b, float t) {
+        return new Color(
+                (int) (a.getRed() + (b.getRed() - a.getRed()) * t),
+                (int) (a.getGreen() + (b.getGreen() - a.getGreen()) * t),
+                (int) (a.getBlue() + (b.getBlue() - a.getBlue()) * t));
+    }
+
     private static Color alpha(Color c, int a) {
         return new Color(c.getRed(), c.getGreen(), c.getBlue(), a);
     }
