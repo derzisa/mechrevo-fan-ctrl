@@ -114,6 +114,7 @@ public final class Glass {
         private final float[] buf;      // 目标值
         private final float[] shown;    // 当前显示值（缓动追目标）
         private int head = 0, size = 0;
+        private boolean seeded = false;
         private Color accent = new Color(0xFF6B5E);
         private boolean dark = true;
 

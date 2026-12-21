@@ -1110,6 +1110,15 @@ public class FanControl extends JFrame {
     private void startRefresh() {
         timer = new Timer(1500, e -> refresh());
         timer.start();
+        // 动画定时器：30fps 驱动数字缓动、曲线缓动、强冷按钮呼吸。
+        // 只在真的有东西在动的时候才产生重绘，空闲时几乎不耗 CPU。
+        anim = new Timer(33, e -> {
+            if (cpuCard != null) cpuCard.tick();
+            if (gpuCard != null) gpuCard.tick();
+            if (toggle != null) toggle.tick();
+        });
+        anim.setRepeats(true);
+        anim.start();
     }
 
     private void refresh() {
