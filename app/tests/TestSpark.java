@@ -47,7 +47,7 @@ public class TestSpark {
 
     private static Glass.Sparkline fresh() {
         Glass.Sparkline sp = new Glass.Sparkline(60);
-        sp.setAccent(ACCENT, true);
+        sp.setAccent(ACCENT, Theme.DARK);
         sp.setSize(W, H);
         return sp;
     }
