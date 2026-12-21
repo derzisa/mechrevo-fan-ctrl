@@ -76,15 +76,36 @@ public class Ec implements AutoCloseable {
             ADDR_FAN_USER_SPEED, ADDR_QKEY_MODE
     };
 
+    // ==================== 鼠标键状态 ====================
+    public static final int VK_LBUTTON = 0x01;
+    public static final int VK_RBUTTON = 0x02;
+    public static final int VK_MBUTTON = 0x04;
+    /** 任意鼠标键当前是否处于按下状态（全局，与焦点无关）。 */
+    public static boolean anyMouseButtonDown() {
+        return mouseButtonDown(VK_LBUTTON) || mouseButtonDown(VK_RBUTTON) || mouseButtonDown(VK_MBUTTON);
+    }
+    public static boolean mouseButtonDown(int vkey) {
+        try {
+            short s = (short) MF_ASYNC_KEY_STATE.invokeExact((int) vkey);
+            return (s & 0x8000) != 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     // ==================== FFM 绑定 ====================
     private static final Linker LINKER = Linker.nativeLinker();
     private static final SymbolLookup K32 =
             SymbolLookup.libraryLookup("kernel32.dll", Arena.global());
+    /** GetAsyncKeyState 属于 user32，不在 kernel32。 */
+    private static final SymbolLookup U32 =
+            SymbolLookup.libraryLookup("user32.dll", Arena.global());
 
     private static final MethodHandle MF_CREATE;
     private static final MethodHandle MF_IOCTL;
     private static final MethodHandle MF_CLOSE;
     private static final MethodHandle MF_LASTERR;
+    private static final MethodHandle MF_ASYNC_KEY_STATE;
 
     static {
         try {
@@ -103,6 +124,12 @@ public class Ec implements AutoCloseable {
                     FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG));
             MF_LASTERR = LINKER.downcallHandle(K32.find("GetLastError").orElseThrow(),
                     FunctionDescriptor.of(ValueLayout.JAVA_INT));
+            // GetAsyncKeyState：读全局按键状态，与焦点无关。
+            // 托盘菜单要用它判断「用户在菜单外按了鼠标键」——那种点击会落到
+            // 任务栏或别的程序窗口上，我们的玻璃窗收不到事件。
+            MF_ASYNC_KEY_STATE = LINKER.downcallHandle(U32.find("GetAsyncKeyState").orElseThrow(),
+                    FunctionDescriptor.of(ValueLayout.JAVA_SHORT,
+                            ValueLayout.JAVA_INT));
         } catch (Throwable t) {
             throw new ExceptionInInitializerError(t);
         }

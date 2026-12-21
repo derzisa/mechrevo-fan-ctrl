@@ -73,6 +73,7 @@ public class FanControl extends JFrame {
     private java.awt.Point trayPressPoint;   // 右键按下时的指针位置（用于识别拖拽）
     private long trayPressAt = 0;            // 右键按下时刻
     private boolean trayDismissedByPress = false; // 本次按压已用于关闭菜单，松开时不要重弹
+    private javax.swing.Timer menuWatch;       // 菜单打开期间轮询鼠标键状态（兜底关闭）
 
     private PrintWriter logFile;
 
@@ -741,6 +742,7 @@ public class FanControl extends JFrame {
             // 菜单要拿到键盘焦点，ESC 才能生效
             trayPopup.toFront();
             trayPopup.requestFocus();
+            startMenuWatch();
 
             // 注意：这里绝不能再用 Robot 补一次合成点击。
             // 光标此刻正停在托盘图标上，合成左键会被系统当成"按住图标开始拖拽"，
@@ -754,8 +756,34 @@ public class FanControl extends JFrame {
     }
 
     private void hideTrayMenu() {
+        stopMenuWatch();
         if (trayPopup != null) trayPopup.setVisible(false);
         if (trayGlass != null) trayGlass.setVisible(false);
+    }
+
+    /**
+     * 菜单的兜底关闭器。
+     * <p>玻璃窗只能收到落在自己身上的点击；而任务栏、其它程序的窗口在窗口层级上
+     * 排在玻璃窗之前，点它们时点击会被吃掉，菜单就收不掉（这就是「点其它区域关不掉」）。
+     * 这里改成直接读全局鼠标键状态：只要鼠标键在菜单之外被按下，就收起菜单，
+     * 与点击最终落到哪个窗口无关。
+     */
+    private void startMenuWatch() {
+        stopMenuWatch();
+        menuWatch = new javax.swing.Timer(40, e -> {
+            if (trayPopup == null || !trayPopup.isVisible()) { stopMenuWatch(); return; }
+            try {
+                java.awt.Point p = java.awt.MouseInfo.getPointerInfo().getLocation();
+                java.awt.Rectangle r = trayPopup.getBounds();
+                if (!r.contains(p) && Ec.anyMouseButtonDown()) hideTrayMenu();
+            } catch (Exception ignored) {}
+        });
+        menuWatch.setRepeats(true);
+        menuWatch.start();
+    }
+
+    private void stopMenuWatch() {
+        if (menuWatch != null) { menuWatch.stop(); menuWatch = null; }
     }
 
     /** 托盘菜单里的"一键开关强冷"，不用打开主窗口。 */
