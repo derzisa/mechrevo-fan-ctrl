@@ -3,11 +3,11 @@
 # ============================================================
 
 # ---- 打包产物（122.6 MB，含单个 89 MB 的 runtime/lib/modules）----
-/java/dist/
-/java/out/
-/java/build/
-/java/stage/
-/java/package-input/
+/app/dist/
+/app/out/
+/app/build/
+/app/stage/
+/app/package-input/
 /out/
 
 # ---- Python ----

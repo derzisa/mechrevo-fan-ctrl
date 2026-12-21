@@ -1,6 +1,34 @@
-# 机械革命 旷世G16 — 风扇控制原理与自研工具
+# 机械革命 旷世 G16 — 风扇控制工具
 
-> 基于旷世 G16 真机实测数据。不是通用推测。
+> 绕过官方控制台，经 EC 直写实现风扇强冷开关的独立 Windows 工具。
+> 基于旷世 G16 真机实测数据，不是通用推测。
+
+## 快速开始
+
+| 你想做什么 | 怎么做 |
+|---|---|
+| 直接用 | 运行 `app\dist\MechrevoFanControl\MechrevoFanControl.exe`（自带运行时，无需装 Java） |
+| 改代码 | IDEA 打开仓库根目录，见 [`app/BUILD.md`](app/BUILD.md) |
+| 只想读寄存器 | `cd python && python probe.py --scan-duty`（只读，零风险），见 [`python/README.md`](python/README.md) |
+
+## 目录结构
+
+```
+mechrevo-fan-ctrl/
+├── app/                     Java 图形程序（零第三方依赖，JDK 25 FFM API）
+│   ├── src/                 Ec.java（EC 访问层）、FanControl.java（界面与逻辑）
+│   ├── packaging/           jpackage 用的 DPI manifest
+│   ├── dist/                打包产物（.gitignore，不入库）
+│   └── BUILD.md             源码运行 / IDEA 配置 / 重新打包
+├── python/                  Python 参考实现与实验脚本
+│   ├── ec.py                EC 读写底层（ctypes）
+│   ├── fanprotocol.py       寄存器地址表与风扇协议
+│   ├── probe.py             只读侦察工具
+│   ├── exp_custom.py        自定义模式实验
+│   ├── 运行实验.bat          一键运行实验脚本
+│   └── README.md            用法说明
+└── README.md                本文件
+```
 
 ---
 
@@ -85,7 +113,7 @@ GPU 0xF50 : [0, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200,
 
 实测该位为 `0x00`，但曲线照样生效——因为**官方 GCUService 走 MQTT，固件信任它**。
 
-而**我们的直写属于外部调用，固件不信任**，必须先切到 `0x751=0x80` 自定义模式，再置位 `0x727 bit6`，写入的曲线才生效。
+而**外部直写属于非信任调用**，必须先切到 `0x751=0x80` 自定义模式，再置位 `0x727 bit6`，写入的曲线才生效。
 
 网上另一个逆向项目（jialong-control-protocol）就是卡在这里，试了 24 种 IOCTL 组合全失败，最后得出"固件禁止直写"的错误结论。本工具已填上这个坑。
 
@@ -99,28 +127,18 @@ GPU 0xF50 : [0, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200,
 
 ---
 
-## 四、图形界面（推荐）
+## 四、图形界面
 
-`java/` 目录下是一个 **纯 Java 桌面程序**，零第三方依赖。
+`app/` 目录下是一个 **纯 Java 桌面程序**，零第三方依赖。
 
-**技术选型说明：** 用 JDK 25 自带的 **FFM API**（`java.lang.foreign`）直接调 Win32 `CreateFileW` / `DeviceIoControl`，不需要 JNI、不需要 JNA。整个程序只依赖 JDK 标准库。
-
-### 启动
-
-**双击 EXE（推荐）：**
-
-```
-java\dist\MechrevoFanControl\MechrevoFanControl.exe
-```
-
-用 JDK `jpackage` 打出来的 Windows GUI 应用，**没有黑色命令行窗口，也不要求单独安装 Java**。
+**技术选型：** 用 JDK 25 自带的 **FFM API**（`java.lang.foreign`）直接调 Win32 `CreateFileW` / `DeviceIoControl`，不需要 JNI、不需要 JNA。整个程序只依赖 JDK 标准库。
 
 ### 功能（v1.5.0）
 
 - **一个圆形按钮 = 强冷开关**：点一下开（两风扇 100%），再点一下关，关闭时自动恢复开之前的 EC 模式。
 - 实时监控：转速比（最大字号）/ 转速 RPM / 温度，另有当前 EC 模式（1.5 秒刷新）
 - **自动温控（可选）**：勾选后按 CPU/GPU 较高温度自动开关强冷，例如 ≥75℃ 开、≤60℃ 关，防抖。
-- **强冷保持（默认开）**：官方 GCUService 约每 60 分钟会把 `0x751` 重写回它自己的模式（实测约每 60 分钟一次）。勾选"强冷被官方改回时自动重开"后，程序会在 1.5 秒内检测到并补回，日志记为 `[自动]`。
+- **强冷保持（默认开）**：官方 GCUService 约每 60 分钟会把 `0x751` 重写回它自己的模式。勾选"强冷被官方改回时自动重开"后，程序会在 1.5 秒内检测到并补回，日志记为 `[自动]`。
 - **关闭窗口 = 退到托盘**，风扇状态不受影响；左键托盘图标打开主窗口，右键弹菜单（打开 / 一键开关强冷 / 退出）。退出前若强冷开着会自动恢复原模式。
 - 运行日志面板 + 同时写入 `%LOCALAPPDATA%\MechrevoFanControl\logs\` 按日期的日志文件
 
@@ -130,57 +148,18 @@ java\dist\MechrevoFanControl\MechrevoFanControl.exe
 
 打包时已通过 manifest 声明 `PerMonitorV2`，高 DPI 屏幕（125%/150%/200% 缩放）下不会发虚。源码方式启动默认不带该声明。
 
-### 用 IDEA 开发（源码）
-
-仓库已内置 IDEA 项目配置（`.idea/misc.xml` + `mechrevo-fan-ctrl.iml`），克隆下来直接 **Open 仓库根目录** 即可，源码根已指向 `java/src`，无需再手动 Mark as Sources Root。
-
-打开后确认三处：
-
-| 项 | 值 |
-|---|---|
-| Project SDK | JDK 25 或更高（已在 JDK 25 与 27 下实测编译通过） |
-| Main class | `FanControl` |
-| VM options | `--enable-native-access=ALL-UNNAMED` |
-
-最后一项不能省：JDK 24+ 对 FFM 本地调用默认受限，缺了它启动时会打印受限方法警告。
-
-### 手动运行 / 重新打包
-
-```bash
-cd java
-javac -encoding UTF-8 -d out src/Ec.java src/FanControl.java
-java --enable-native-access=ALL-UNNAMED -cp out FanControl
-
-# 重新打包（注意 --resource-dir 提供 DPI manifest，不能省）
-mkdir -p stage/resource
-jar cfe stage/fanctl.jar FanControl -C out .
-cp packaging/MechrevoFanControl.manifest stage/resource/
-jpackage --type app-image --name MechrevoFanControl --app-version 1.5.0 \
-  --input stage --main-jar fanctl.jar --resource-dir stage/resource \
-  --java-options "--enable-native-access=ALL-UNNAMED" \
-  --java-options "-Dsun.java2d.dpiaware=true" --dest dist
-```
-
-> `--enable-native-access=ALL-UNNAMED` 是 Java 24+ 对本地调用的要求，不加会有警告。
+源码运行、IDEA 配置、重新打包见 [`app/BUILD.md`](app/BUILD.md)。
 
 ---
 
 ## 五、命令行工具（Python，协议参考实现）
 
-Python 版更短、更易读，适合**理解协议本身**。
-
-| 文件 | 作用 |
-|---|---|
-| `ec.py` | EC 读写底层（ctypes） |
-| `fanprotocol.py` | 寄存器地址表 |
-| `probe.py` | 只读侦察（零风险） |
-| `exp_custom.py` | 实验：官方自定义模式下直写曲线表 |
+Python 版更短、更易读，适合**理解协议本身**。脚本清单与用法见 [`python/README.md`](python/README.md)。
 
 ```bash
+cd python
 python probe.py --scan-duty     # 只读侦察，先跑这个
 ```
-
-> 没有 Python 时：安装 Python 3 并勾选 *Add Python to PATH*，或在本目录放一个 `python-path.txt` 写上 `python.exe` 的完整路径，然后双击 `运行实验.bat`（脚本会自动挑选可用的解释器）。
 
 ---
 
