@@ -95,6 +95,7 @@ public class FanControl extends JFrame {
     private JPanel logCard;
     private boolean logOpen = true;
     private Timer timer;
+    private Timer anim;
     private ThemeToggle themeBtn;
     private BufferedImage fallbackBackdrop;
 
@@ -500,6 +501,7 @@ public class FanControl extends JFrame {
         private final Color accent;
         private String duty = "— %", rpm = "— RPM", temp = "—", load = "—";
         private final Glass.Sparkline spark = new Glass.Sparkline(60);
+        private final NumberView number;
 
         MetricCard(String title, Color accent) {
             this.title = title;
@@ -507,14 +509,35 @@ public class FanControl extends JFrame {
             setOpaque(false);
             setPreferredSize(new Dimension(0, 216));
             add(spark);            // 曲线作为子组件，才能正常参与绘制
+            spark.setAccent(accent, darkTheme);
+            number = new NumberView(accent);
+            add(number);
         }
 
         void setValues(String duty, String rpm, String temp, String load) {
             this.duty = duty; this.rpm = rpm; this.temp = temp; this.load = load;
+            try {
+                number.setTarget(Double.parseDouble(duty.replaceAll("[^0-9.]", "")));
+            } catch (Exception ignored) {
+                number.setTarget(-1);
+            }
             repaint();
         }
 
         void pushSample(float v) { spark.push(v); }
+
+        @Override public void doLayout() {
+            int x = 20;
+            number.setBounds(x - 4, 40, getWidth() - x - 8, 48);
+            spark.setBounds(x, 166, Math.max(10, getWidth() - x - 20), Math.max(10, getHeight() - 166 - 18));
+        }
+
+        /** 一次动画推进：数字缓动 + 曲线缓动。返回是否还在动。 */
+        boolean tick() {
+            boolean a = number.tick();
+            boolean b = spark.tick();
+            return a || b;
+        }
 
         @Override protected void paintComponent(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
@@ -532,14 +555,6 @@ public class FanControl extends JFrame {
             g2.setColor(C_DIM);
             g2.drawString(title, x, 28);
 
-            // 大数字：渐变实心字 + 外发光
-            g2.setFont(F_BIG);
-            FontMetrics fmBig = g2.getFontMetrics();
-            int bigW = fmBig.stringWidth(duty);
-            Paint grad = new GradientPaint(
-                    x, 48, accent,
-                    x + bigW, 48, blend(accent, C_FG, 0.5f));
-            Glass.glowText(g2, duty, x, 76, grad, accent);
 
             g2.setFont(F_MED);
             g2.setColor(C_DIM);
@@ -555,9 +570,6 @@ public class FanControl extends JFrame {
             g2.setColor(C_DIM);
             g2.drawString(load, x + 42, 152);
 
-            // 走势曲线（子组件，位置在这里定）
-            spark.setBounds(x, 166, w - x - 20, h - 166 - 18);
-            spark.setAccent(accent, darkTheme);
             g2.dispose();
         }
 
@@ -571,14 +583,65 @@ public class FanControl extends JFrame {
             return C_DIM;
         }
 
-        private static Color blend(Color a, Color b, float t) {
-            return new Color(
-                    (int) (a.getRed() + (b.getRed() - a.getRed()) * t),
-                    (int) (a.getGreen() + (b.getGreen() - a.getGreen()) * t),
-                    (int) (a.getBlue() + (b.getBlue() - a.getBlue()) * t));
-        }
     }
 
+    /** 两个颜色按比例混合（给渐变文字用）。 */
+    static Color mix(Color a, Color b, float t) {
+        return new Color(
+                (int) (a.getRed() + (b.getRed() - a.getRed()) * t),
+                (int) (a.getGreen() + (b.getGreen() - a.getGreen()) * t),
+                (int) (a.getBlue() + (b.getBlue() - a.getBlue()) * t));
+    }
+
+    static Color blend(Color a, Color b, float t) {
+        return mix(a, b, t);
+    }
+
+    /**
+     * 大数字视图：渐变实心字 + 外发光。
+     * 独立成组件，数值缓动时只重绘这一小块，不牵动整张卡片。
+     */
+    class NumberView extends JComponent {
+        private final Color accent;
+        private double value = -1, target = -1;
+
+        NumberView(Color accent) {
+            this.accent = accent;
+            setFont(F_BIG);
+        }
+
+        void setTarget(double v) {
+            if (v < 0) { value = target = -1; repaint(); return; }
+            if (target < 0) { value = target = v; repaint(); return; }
+            target = v;
+        }
+
+        /** 缓动一步，返回是否还在动。 */
+        boolean tick() {
+            if (value < 0 || target < 0) return false;
+            double diff = target - value;
+            if (Math.abs(diff) < 0.05) {
+                if (value != target) { value = target; repaint(); }
+                return false;
+            }
+            value += diff * 0.25;
+            repaint();
+            return true;
+        }
+
+        @Override protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g2.setFont(F_BIG);
+            String s = value < 0 ? "— %" : (Math.round(value * 10.0) / 10.0) + " %";
+            FontMetrics fm = g2.getFontMetrics();
+            int w = fm.stringWidth(s);
+            Paint grad = new GradientPaint(0, 0, accent, w, 0, mix(accent, C_FG, 0.5f));
+            Glass.glowText(g2, s, 0, fm.getAscent(), grad, accent);
+            g2.dispose();
+        }
+    }
     // ==================== 主题按钮 ====================
     class ThemeToggle extends JButton {
         private boolean hover = false;
@@ -625,6 +688,7 @@ public class FanControl extends JFrame {
         private boolean on = false;
         private boolean hover = false;
         private boolean pressed = false;
+        private double phase = 0;
 
         RoundToggle() {
             setText(null);
@@ -644,6 +708,15 @@ public class FanControl extends JFrame {
         }
 
         void setOn(boolean v) { this.on = v; repaint(); }
+
+        /** 呼吸辉光：开启时辉光半径随时间起伏。 */
+        boolean tick() {
+            if (!on) return false;
+            phase += 0.06;
+            if (phase > Math.PI * 2) phase -= Math.PI * 2;
+            repaint();
+            return true;
+        }
 
         // 只画自己，不走 LAF 的按钮绘制（否则悬停时会留下一个方框残影）
         @Override public void paint(Graphics g) { paintComponent(g); }

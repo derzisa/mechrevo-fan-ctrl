@@ -111,14 +111,30 @@ public final class Glass {
      * 环形缓冲存最近 N 个采样，画一条带渐变填充的曲线 + 末点光标。
      */
     public static class Sparkline extends JPanel {
-        private final float[] buf;
+        private final float[] buf;      // 目标值
+        private final float[] shown;    // 当前显示值（缓动追目标）
         private int head = 0, size = 0;
         private Color accent = new Color(0xFF6B5E);
         private boolean dark = true;
 
         public Sparkline(int cap) {
             buf = new float[cap];
+            shown = new float[cap];
             setOpaque(false);
+        }
+
+        /** 缓动一步：显示值向目标值靠近。返回是否还在动。 */
+        public boolean tick() {
+            boolean moving = false;
+            for (int i = 0; i < buf.length; i++) {
+                if (shown[i] != buf[i]) {
+                    shown[i] += (buf[i] - shown[i]) * 0.22f;
+                    if (Math.abs(buf[i] - shown[i]) < 0.003f) shown[i] = buf[i];
+                    else moving = true;
+                }
+            }
+            if (moving) repaint();
+            return moving;
         }
 
         public void setAccent(Color c, boolean isDark) {
@@ -149,7 +165,7 @@ public final class Glass {
                 Path2D area = new Path2D.Double();
                 boolean first = true;
                 for (int i = 0; i < size; i++) {
-                    float v = buf[(head - size + i + buf.length * 2) % buf.length];
+                    float v = shown[(head - size + i + buf.length * 2) % buf.length];
                     // 最新采样在右端，左边留空（跟监控面板一致）
                     double x = w - 3 - (double) (size - 1 - i) / (buf.length - 1) * (w - 3);
                     double y = h - 3 - Math.max(0, Math.min(1, v)) * (h - 7);
@@ -164,7 +180,7 @@ public final class Glass {
                 g2.setColor(accent);
                 g2.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
                 g2.draw(line);
-                float last = buf[(head - 1 + buf.length) % buf.length];
+                float last = shown[(head - 1 + buf.length) % buf.length];
                 double lx = w - 1.5, ly = h - 3 - Math.max(0, Math.min(1, last)) * (h - 7);
                 g2.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 90));
                 g2.fill(new Ellipse2D.Double(lx - 4, ly - 4, 8, 8));
