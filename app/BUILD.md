@@ -7,10 +7,12 @@ Win32 的 `CreateFileW` / `DeviceIoControl`，**不依赖 JNI、不依赖 JNA、
 app/
 ├── src/Ec.java              EC 访问层 + 风扇协议常量（FFM 绑定、IOCTL 读写）
 ├── src/FanGlyph.java        风扇图形（窗口/托盘/ico 共用一份画法）
+├── src/Glass.java           玻璃质感组件库（卡片材质、发光文字、走势曲线）
 ├── src/FanControl.java      界面与全部业务逻辑（强冷开关、看门狗、托盘菜单、主题）
 ├── packaging/               jpackage 用的 manifest（PerMonitorV2 DPI + UTF-8 代码页）
 │                            以及生成的 MechrevoFanControl.ico
 ├── tools/MakeIcon.java      由 FanGlyph 生成多尺寸 .ico
+├── tests/TestSpark.java     走势曲线的像素级回归测试
 └── dist/                    打包产物，已在 .gitignore 中排除
 ```
 
@@ -99,7 +101,7 @@ mkdir -p stage/resource
 jar cfe stage/fanctl.jar FanControl -C out .
 cp packaging/MechrevoFanControl.manifest stage/resource/
 
-jpackage --type app-image --name MechrevoFanControl --app-version 1.5.0 \
+jpackage --type app-image --name MechrevoFanControl --app-version 1.6.1 \
   --input stage --main-jar fanctl.jar --resource-dir stage/resource \
   --icon packaging/MechrevoFanControl.ico \
   --java-options "--enable-native-access=ALL-UNNAMED" \
@@ -109,3 +111,44 @@ jpackage --type app-image --name MechrevoFanControl --app-version 1.5.0 \
 > `--resource-dir stage/resource` 不能省——它提供 DPI manifest，否则高 DPI 屏上界面会发虚。
 
 产物：`dist/MechrevoFanControl/MechrevoFanControl.exe`，自带运行时，双击即用、无黑窗口。
+## 回归测试
+
+走势曲线曾经有个很难查的 bug：环形缓冲里**新槽位的缓动值初值是 0**，
+每来一个采样点曲线都会「从最底下往上弹一下」，看起来一弹一弹、还总停在 0。
+现在有像素级测试盯着它：
+
+```bash
+cd app
+javac -encoding UTF-8 -d out src/Glass.java tests/TestSpark.java
+java -Djava.awt.headless=true -cp out TestSpark
+```
+
+测试会验证四件事：新采样点直接落在真实高度、新槽位缓动值即真值、
+环形覆盖时接缝不归零、曲线按真实时间左移（横坐标误差 ≤ 3px）。
+
+## 浅色主题为什么不能「把深色调亮」
+
+深色主题的卡片是**半透明白玻璃**叠在深底上。浅色主题如果照抄这一套，
+白叠在浅底上只会糊成一片灰块 —— 这正是浅色版难看的根因。
+所以浅色走另一套材质：**实心白面 + 细灰边 + 左上柔光 + 冷调柔影**，
+窗口底色换成冷调灰蓝渐变。`Glass.paintCard()` 内部按主题分叉，
+不要试图用一组颜色参数兼顾两边。
+
+同理，复选框、数值步进器、主题按钮都改成自绘 —— 系统原生控件在两套主题下
+长相完全一致又都不好看，自绘才能跟着主题走。
+
+## 渲染开销的几个注意点
+
+1. **绘制过程中不要调用任何会触发 `repaint()` 的方法**
+   （`setAccent` / `setBounds` / `setText`）。这是之前两次 100%+ CPU 事故的根因，
+   一旦在 paint 里改了属性就会立刻引发重绘循环。
+2. **卡片底图缓存成位图**。玻璃渐变 + 多层柔影很贵，动画帧只 blit。
+   底图要多留一圈边，否则柔影会被裁掉。
+3. **背景位图按脏区裁剪贴**。整窗位图逐帧整块贴会白烧 CPU。
+4. **面积填充关掉抗锯齿**。曲线填充是一大块，关 AA 能省一半，
+   而边缘本来就贴着曲线，看不出差别。
+5. **曲线每两帧重绘一次**。它滚动很慢（20fps 下每帧才 0.23px），
+   降成 10fps 肉眼无差别。
+
+按上面做完，界面全动画开着时典型占用 1～2% 单核。
+
