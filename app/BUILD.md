@@ -93,6 +93,23 @@ jpackage ... --icon packaging/MechrevoFanControl.ico ...
 所以玻璃质感改成**画在卡片自己身上**（半透明渐变 + 顶部高光 + 柔和阴影），
 窗口本体保持不透明 —— 观感一样，成本为零。
 
+## 用 jlink 裁一个最小运行时
+
+完整 JDK 打包出来 123 MB，其中 122 MB 是运行时，没人愿意下载。
+这个程序只用到 `java.base`（含 FFM）和 `java.desktop`（Swing/AWT），
+裁完只剩 48 MB：
+
+```bash
+cd app
+jlink --add-modules java.base,java.desktop \
+      --strip-debug --no-header-files --no-man-pages --compress=2 \
+      --output out/rt
+```
+
+打包时用 `--runtime-image out/rt` 替换默认运行时即可。
+改动运行时模块后一定要**实测启动**（缺模块会直接
+`NoClassDefFoundError`），确认窗口能开、EC 能连再发版。
+
 ## 重新打包（独立 EXE）
 
 ```bash
@@ -101,8 +118,9 @@ mkdir -p stage/resource
 jar cfe stage/fanctl.jar FanControl -C out .
 cp packaging/MechrevoFanControl.manifest stage/resource/
 
-jpackage --type app-image --name MechrevoFanControl --app-version 1.6.1 \
-  --input stage --main-jar fanctl.jar --resource-dir stage/resource \
+jpackage --type app-image --name MechrevoFanControl --app-version 1.6.6 \
+  --input stage --main-jar fanctl.jar --runtime-image out/rt \
+  --resource-dir stage/resource \
   --icon packaging/MechrevoFanControl.ico \
   --java-options "--enable-native-access=ALL-UNNAMED" \
   --java-options "-Dsun.java2d.dpiaware=true" --dest dist

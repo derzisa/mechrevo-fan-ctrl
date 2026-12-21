@@ -3,11 +3,16 @@
 > 绕过官方控制台，经 EC 直写实现风扇强冷开关的独立 Windows 工具。
 > 基于旷世 G16 真机实测数据，不是通用推测。
 
+## 下载
+
+**最新版本：<https://github.com/derzisa/mechrevo-fan-ctrl/releases>** —— 下载 `MechrevoFanControl-*-windows-x64.zip`，解压后运行 `MechrevoFanControl.exe`（自带运行时，无需装 Java）。
+
 ## 快速开始
 
 | 你想做什么 | 怎么做 |
 |---|---|
-| 直接用 | 运行 `app\dist\MechrevoFanControl\MechrevoFanControl.exe`（自带运行时，无需装 Java） |
+| 直接用 | 从 [Releases](https://github.com/derzisa/mechrevo-fan-ctrl/releases) 下载压缩包，解压即用 |
+| 源码运行 | 见 [`app/BUILD.md`](app/BUILD.md) |
 | 改代码 | IDEA 打开仓库根目录，见 [`app/BUILD.md`](app/BUILD.md) |
 | 只想读寄存器 | `cd python && python probe.py --scan-duty`（只读，零风险），见 [`python/README.md`](python/README.md) |
 
