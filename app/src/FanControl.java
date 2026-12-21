@@ -775,10 +775,11 @@ public class FanControl extends JFrame {
     private void setupTray() {
         if (!SystemTray.isSupported()) return;
         try {
-            java.awt.Image img = FanGlyph.tray(16, new Color(0xE2E2EA));
+            java.awt.Image img = FanGlyph.tray(trayIconPixels(), new Color(0xE2E2EA));
 
             trayIcon = new TrayIcon(img, "机械革命 · 风扇控制");
-            trayIcon.setImageAutoSize(true);
+            // 图标已按物理像素画好，再让 AWT 缩一次只会糊 —— 关掉自动缩放
+            trayIcon.setImageAutoSize(false);
             trayIcon.addActionListener(e -> {
                 if (trayPopup != null && trayPopup.isVisible()) { hideTrayMenu(); return; }
                 restoreWindow();
@@ -985,7 +986,28 @@ public class FanControl extends JFrame {
     private void updateTrayIcon() {
         if (trayIcon == null) return;
         Color c = boosted ? C_HOT : (darkTheme ? new Color(0xE2E2EA) : new Color(0x4A4E58));
-        trayIcon.setImage(FanGlyph.tray(16, c));
+        trayIcon.setImage(FanGlyph.tray(trayIconPixels(), c));
+    }
+
+    /**
+     * 托盘图标的物理像素尺寸。
+     *
+     * Java 的 getTrayIconSize() 返回的是逻辑像素（16），而 150% 缩放下托盘格子实际是
+     * 24 物理像素 —— 直接给 16px 的图，Windows 会把它放大，图标就糊了。
+     * 所以这里按系统缩放比换算成物理像素来画。
+     */
+    private static int trayIconPixels() {
+        int base = 16;
+        try {
+            base = SystemTray.getSystemTray().getTrayIconSize().width;
+        } catch (Throwable ignored) {}
+        double scale = 1;
+        try {
+            java.awt.GraphicsConfiguration gc = GraphicsEnvironment.getLocalGraphicsEnvironment()
+                    .getDefaultScreenDevice().getDefaultConfiguration();
+            scale = gc.getDefaultTransform().getScaleX();
+        } catch (Throwable ignored) {}
+        return Math.max(16, (int) Math.round(base * scale));
     }
 
     // ==================== 刷新循环 ====================
