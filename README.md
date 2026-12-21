@@ -33,6 +33,8 @@ mechrevo-fan-ctrl/
 
 ---
 
+![界面](docs/ui-v1.6.0.png)
+
 ## 一、风扇是怎么被控制的
 
 ```
