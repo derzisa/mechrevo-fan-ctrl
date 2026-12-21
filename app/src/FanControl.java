@@ -88,6 +88,7 @@ public class FanControl extends JFrame {
     static final Font F_BIG   = new Font("Consolas", Font.BOLD, 36);
     static final Font F_MED   = new Font("Consolas", Font.BOLD, 20);
     static final Font F_MINI  = new Font("Consolas", Font.PLAIN, 13);
+    static final Font F_UNIT  = new Font("Consolas", Font.BOLD, 20);   // 百分号等单位
 
     // ==================== 状态 ====================
     private Ec ec;
@@ -792,13 +793,35 @@ public class FanControl extends JFrame {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+
+            // 数字和单位分字号、基线对齐：同字号同粗细会显得散，
+            // 中间也不靠空格分隔 —— 空格在等宽字体里是一整格，视觉上更松。
+            boolean hasValue = value >= 0;
+            String num = hasValue ? String.valueOf(Math.round(value * 10.0) / 10.0) : "—";
+
             g2.setFont(F_BIG);
-            String s = value < 0 ? "— %" : (Math.round(value * 10.0) / 10.0) + " %";
-            FontMetrics fm = g2.getFontMetrics();
-            int w = fm.stringWidth(s);
-            Paint grad = new GradientPaint(0, 0, accent, w, 0,
+            FontMetrics fmBig = g2.getFontMetrics();
+            int wNum = fmBig.stringWidth(num);
+            int baseY = fmBig.getAscent();
+
+            g2.setFont(F_UNIT);
+            FontMetrics fmUnit = g2.getFontMetrics();
+            String unit = hasValue ? "%" : "";
+            int wUnit = fmUnit.stringWidth(unit);
+
+            final int gap = 3;                 // 数字与单位的视觉间距
+            int total = wNum + (hasValue ? gap + wUnit : 0);
+
+            // 渐变横跨整个「数字 + 单位」，两部分读起来是一个整体
+            Paint grad = new GradientPaint(0, 0, accent, Math.max(1, total), 0,
                     mix(accent, C_FG, darkTheme ? 0.5f : 0.28f));
-            Glass.glowText(g2, s, 0, fm.getAscent(), grad, accent);
+
+            g2.setFont(F_BIG);
+            Glass.glowText(g2, num, 0, baseY, grad, accent);
+            if (hasValue) {
+                g2.setFont(F_UNIT);
+                Glass.glowText(g2, unit, wNum + gap, baseY, grad, accent);
+            }
             g2.dispose();
         }
     }
