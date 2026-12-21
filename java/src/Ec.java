@@ -1,0 +1,350 @@
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * 机械革命 / Uniwill 平台 EC（嵌入式控制器）访问层 + 风扇协议。
+ *
+ * 实现方式：JDK 25 自带的 FFM API（java.lang.foreign），
+ * 直接调用 Win32 的 CreateFileW / DeviceIoControl，无需 JNI、无需 JNA、无第三方依赖。
+ *
+ * 链路：本程序 → DeviceIoControl → UWACPIDriver.sys → ACPI EVAL(ECRR/ECRW) → EC RAM
+ *
+ * 协议依据（对官方 GCUService 的独立逆向，两个项目交叉验证）：
+ *   · Open-Mechrevo-FanSlider   (github.com/nemoiwkryang/Open-Mechrevo-FanSlider)
+ *   · jialong-control-protocol  (github.com/roxyyn0304/jialong-control-protocol)
+ *
+ * ⚠️ 安全红线：严禁向 IOCTL 传 40 字节 ACPI "AeiC" 结构 ——
+ *    驱动会把前 4 字节当 EC 地址，读到非法高地址导致 BSOD 0xA5。本类只传 4/8 字节。
+ */
+public class Ec implements AutoCloseable {
+
+    // ==================== IOCTL ====================
+    private static final int GENERIC_READ = 0x80000000;
+    private static final int GENERIC_WRITE = 0x40000000;
+    private static final int FILE_SHARE_RW = 3;
+    private static final int OPEN_EXISTING = 3;
+
+    private static final int IOCTL_EC_READ = 0x9C40A488;   // 输入 4B 地址 → 输出 4B, 值在 [0]
+    private static final int IOCTL_EC_WRITE = 0x9C40A48C;  // 输入 8B = [addr:4][value:4]
+
+    // ==================== 风扇协议常量 ====================
+    public static final int ADDR_FAN_MODE = 0x751;
+    /** 旷世 G16 自定义曲线接管模式。必须先切到该模式，再打开曲线门控。 */
+    public static final int MODE_CUSTOM = 0x80;
+    public static final int ADDR_FAN_USER_SPEED = 0x787;
+    public static final int ADDR_CUSTOM_FLAG = 0x726;
+    public static final int ADDR_FAN_RESPECTIVE = 0x7C5;
+    public static final int ADDR_FAN_TRIGGER = 0x7C6;
+    public static final int ADDR_AP_EXIST = 0x741;
+    public static final int ADDR_CUSTOMER_LIGHT = 0x727;
+    public static final int ADDR_BOOST_TRIGGER = 0x768;
+    public static final int ADDR_QKEY_MODE = 0x782;
+
+    public static final int BIT_CUSTOM_FLAG = 0x80;
+    public static final int BIT_RESPECTIVE = 0x80;
+    public static final int BIT_TRIGGER = 0x04;
+    public static final int BIT_AP_EXIST = 0x01;
+    public static final int BIT_CUSTOMER_LIGHT = 0x40;
+    public static final int BIT_BOOST = 0x40;
+
+    public static final int ADDR_CPU_TBL_DUTY0 = 0xF20;
+    public static final int ADDR_GPU_TBL_DUTY0 = 0xF50;
+    public static final int TBL_POINTS = 16;
+    public static final int DUTY_SCALE = 2;
+    public static final int DUTY_MAX = 200;
+
+    public static final int ADDR_CPU_FAN_RPM_HI = 0x464;
+    public static final int ADDR_CPU_FAN_RPM_LO = 0x465;
+    public static final int ADDR_GPU_FAN_RPM_HI = 0x46C;
+    public static final int ADDR_GPU_FAN_RPM_LO = 0x46D;
+    public static final int ADDR_FAN_L_DUTY = 0x75B;
+    public static final int ADDR_FAN_R_DUTY = 0x75C;
+    public static final int ADDR_CPU_TEMP = 0x44C;
+    public static final int ADDR_GPU_TEMP = 0x44F;
+
+    /** 接管时要快照 + 武装的寄存器。 */
+    public static final int[] SNAPSHOT_ADDRS = {
+            ADDR_FAN_MODE, ADDR_CUSTOM_FLAG, ADDR_FAN_RESPECTIVE,
+            ADDR_FAN_TRIGGER, ADDR_AP_EXIST, ADDR_CUSTOMER_LIGHT,
+            ADDR_FAN_USER_SPEED, ADDR_QKEY_MODE
+    };
+
+    // ==================== FFM 绑定 ====================
+    private static final Linker LINKER = Linker.nativeLinker();
+    private static final SymbolLookup K32 =
+            SymbolLookup.libraryLookup("kernel32.dll", Arena.global());
+
+    private static final MethodHandle MF_CREATE;
+    private static final MethodHandle MF_IOCTL;
+    private static final MethodHandle MF_CLOSE;
+    private static final MethodHandle MF_LASTERR;
+
+    static {
+        try {
+            MF_CREATE = LINKER.downcallHandle(K32.find("CreateFileW").orElseThrow(),
+                    FunctionDescriptor.of(ValueLayout.JAVA_LONG,
+                            ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+                            ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+                            ValueLayout.ADDRESS));
+            MF_IOCTL = LINKER.downcallHandle(K32.find("DeviceIoControl").orElseThrow(),
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                            ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT,
+                            ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
+                            ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            MF_CLOSE = LINKER.downcallHandle(K32.find("CloseHandle").orElseThrow(),
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG));
+            MF_LASTERR = LINKER.downcallHandle(K32.find("GetLastError").orElseThrow(),
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT));
+        } catch (Throwable t) {
+            throw new ExceptionInInitializerError(t);
+        }
+    }
+
+    private final long handle;
+    private final String device;
+    private String lastError;
+
+    public Ec() throws Exception {
+        String[] candidates = {"\\\\.\\ACPIDriver", "\\\\.\\UWACPIDriver"};
+        long h = -1L;
+        String used = null;
+        int lastErr = 0;
+
+        for (String path : candidates) {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment dev = arena.allocateFrom(path, StandardCharsets.UTF_16LE);
+                h = (long) MF_CREATE.invokeExact(dev,
+                        GENERIC_READ | GENERIC_WRITE, FILE_SHARE_RW,
+                        MemorySegment.NULL, OPEN_EXISTING, 0, MemorySegment.NULL);
+                if (h != -1L) {
+                    used = path;
+                    break;
+                }
+                lastErr = (int) MF_LASTERR.invokeExact();
+            } catch (Throwable t) {
+                lastErr = -2;
+            }
+        }
+
+        if (h == -1L) {
+            throw new Exception("无法打开 EC 驱动设备（WinError " + lastErr + "）。\n"
+                    + "常见原因：① 未以管理员身份运行  ② 未安装官方控制中心");
+        }
+        this.handle = h;
+        this.device = used;
+    }
+
+    public String device() {
+        return device;
+    }
+
+    public String lastError() {
+        return lastError;
+    }
+
+    /** 读 1 字节 EC RAM。失败返回 -1。 */
+    public int read(int addr) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment in = arena.allocate(4);
+            in.set(ValueLayout.JAVA_INT, 0, addr);
+            MemorySegment out = arena.allocate(4);
+            MemorySegment ret = arena.allocate(4);
+
+            int ok = (int) MF_IOCTL.invokeExact(handle, IOCTL_EC_READ,
+                    in, 4, out, 4, ret, MemorySegment.NULL);
+            if (ok == 0) {
+                lastError = String.format("ECREAD 0x%03X 失败", addr);
+                return -1;
+            }
+            return out.get(ValueLayout.JAVA_BYTE, 0) & 0xFF;
+        } catch (Throwable t) {
+            lastError = t.getMessage();
+            return -1;
+        }
+    }
+
+    /** 写 1 字节 EC RAM。 */
+    public boolean write(int addr, int value) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment in = arena.allocate(8);
+            in.set(ValueLayout.JAVA_INT, 0, addr);
+            in.set(ValueLayout.JAVA_INT, 4, value & 0xFF);
+            MemorySegment out = arena.allocate(4);
+            MemorySegment ret = arena.allocate(4);
+
+            int ok = (int) MF_IOCTL.invokeExact(handle, IOCTL_EC_WRITE,
+                    in, 8, out, 4, ret, MemorySegment.NULL);
+            if (ok == 0) {
+                lastError = String.format("ECWRITE 0x%03X 失败", addr);
+                return false;
+            }
+            return true;
+        } catch (Throwable t) {
+            lastError = t.getMessage();
+            return false;
+        }
+    }
+
+    /** 读-改-写：置位。返回原值；写入失败或被固件立即清除时返回 -1。 */
+    public int setBit(int addr, int mask) {
+        int cur = read(addr);
+        if (cur < 0) return -1;
+        int next = cur | mask;
+        if (next != cur && (!write(addr, next) || (read(addr) & mask) != mask)) {
+            lastError = String.format("0x%03X 的 bit 0x%02X 未生效", addr, mask);
+            return -1;
+        }
+        return cur;
+    }
+
+    /** 读-改-写：清位。返回原值；写入失败时返回 -1。 */
+    public int clearBit(int addr, int mask) {
+        int cur = read(addr);
+        if (cur < 0) return -1;
+        int next = cur & (~mask & 0xFF);
+        if (next != cur && (!write(addr, next) || (read(addr) & mask) != 0)) {
+            lastError = String.format("0x%03X 的 bit 0x%02X 未清除", addr, mask);
+            return -1;
+        }
+        return cur;
+    }
+
+    /** 写入后立即回读，防止把"驱动接受请求"误判为"EC 已生效"。 */
+    private void writeVerified(int addr, int value) {
+        if (!write(addr, value)) {
+            throw new RuntimeException(String.format("写入失败 @0x%03X", addr));
+        }
+        int got = read(addr);
+        if (got != value) {
+            throw new RuntimeException(String.format(
+                    "写入未生效 @0x%03X：期望 0x%02X，回读 0x%02X",
+                    addr, value, got));
+        }
+    }
+
+    /** 大端 16 位读（风扇 RPM）。 */
+    public int readWordBE(int hiAddr, int loAddr) {
+        int hi = read(hiAddr);
+        int lo = read(loAddr);
+        if (hi < 0 || lo < 0) return -1;
+        return (hi << 8) | lo;
+    }
+
+    // ==================== 协议辅助 ====================
+    public static int pctToRaw(int pct) {
+        return Math.max(0, Math.min(DUTY_MAX, Math.round(pct * (float) DUTY_SCALE)));
+    }
+
+    public static double rawToPct(int raw) {
+        return raw < 0 ? -1 : Math.round(raw / (double) DUTY_SCALE * 10) / 10.0;
+    }
+
+    /** 定速曲线：所有点同值，首点强制 0（固件要求，否则整表被拒）。 */
+    public static int[] constantCurve(int pct) {
+        int[] c = new int[TBL_POINTS];
+        java.util.Arrays.fill(c, pct);
+        c[0] = 0;
+        return c;
+    }
+
+    public static String describeMode(int v) {
+        if (v < 0) return "读取失败";
+        switch (v) {
+            case 0x00: return "Normal（EC 自动）";
+            case 0x10: return "Turbo（狂暴）";
+            case 0x40: return "FanBoost（强冷）";
+            case 0x80: return "Custom（自定义）";
+            case 0xA0: return "Custom + Turbo";
+            case 0xE0: return "Custom + 强冷";
+            default:
+                if ((v & BIT_BOOST) != 0) return "强冷位 + 其它";
+                if ((v & 0x80) != 0) return "Custom（自定义）";
+                return String.format("0x%02X", v);
+        }
+    }
+
+    // ==================== 控制序列 ====================
+    /**
+     * 武装门控并解锁曲线写入。
+     * 关键：0x727 bit6 是隐藏解锁位。冷启动后为 0，
+     * 不置位则写入的曲线不生效（这是网上另一个逆向项目失败的根因）。
+     */
+    public void arm() {
+        // 必须先进入自定义模式，再打开 RAM 曲线门控；Turbo/强冷下改表会被固件覆盖。
+        writeVerified(ADDR_FAN_MODE, MODE_CUSTOM);
+        sleep(1500); // 官方控制台切换自定义模式后约 1.5 秒才完成固件合并
+
+        // 关键时序：先把提交门清零，最后再置 1 产生一次提交沿。
+        if (clearBit(ADDR_FAN_TRIGGER, BIT_TRIGGER) < 0) {
+            throw new RuntimeException("清除曲线提交门失败：" + lastError);
+        }
+
+        int[][] steps = {
+                {ADDR_CUSTOM_FLAG, BIT_CUSTOM_FLAG},
+                {ADDR_FAN_RESPECTIVE, BIT_RESPECTIVE},
+                {ADDR_AP_EXIST, BIT_AP_EXIST},
+                {ADDR_CUSTOMER_LIGHT, BIT_CUSTOMER_LIGHT},
+        };
+        for (int[] s : steps) {
+            if (setBit(s[0], s[1]) < 0) {
+                throw new RuntimeException(String.format(
+                        "武装失败：0x%03X（%s）", s[0], lastError));
+            }
+        }
+    }
+
+    /** 写入曲线并逐点回读校验，然后用 0x7C6 bit2 的上升沿提交。 */
+    public void writeCurve(int[] cpu, int[] gpu) {
+        if (cpu.length != TBL_POINTS || gpu.length != TBL_POINTS) {
+            throw new IllegalArgumentException("CPU/GPU 曲线必须各有 16 个点");
+        }
+        if (cpu[0] != 0 || gpu[0] != 0) {
+            throw new IllegalArgumentException("曲线首点必须为 0");
+        }
+        writeTable(ADDR_CPU_TBL_DUTY0, cpu, "CPU");
+        writeTable(ADDR_GPU_TBL_DUTY0, gpu, "GPU");
+        writeVerified(ADDR_FAN_TRIGGER, BIT_TRIGGER);
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("等待 EC 模式切换时被中断", e);
+        }
+    }
+
+    private void writeTable(int base, int[] curve, String name) {
+        for (int i = 0; i < curve.length; i++) {
+            int raw = pctToRaw(curve[i]);
+            writeVerified(base + i, raw);
+            int got = read(base + i);
+            if (got != raw) {
+                throw new RuntimeException(String.format(
+                        "%s 曲线第 %d 点校验失败：期望 %d，回读 %d",
+                        name, i, raw, got));
+            }
+        }
+    }
+
+    /** 交还 EC 自动控制。 */
+    public void release() {
+        clearBit(ADDR_CUSTOMER_LIGHT, BIT_CUSTOMER_LIGHT);
+        clearBit(ADDR_FAN_RESPECTIVE, BIT_RESPECTIVE);
+        clearBit(ADDR_FAN_TRIGGER, BIT_TRIGGER);
+        clearBit(ADDR_CUSTOM_FLAG, BIT_CUSTOM_FLAG);
+        clearBit(ADDR_AP_EXIST, BIT_AP_EXIST);
+        write(ADDR_FAN_MODE, 0x00);
+    }
+
+    @Override
+    public void close() {
+        try {
+            MF_CLOSE.invokeExact(handle);
+        } catch (Throwable ignored) {
+        }
+    }
+}

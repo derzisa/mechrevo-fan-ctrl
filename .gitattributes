@@ -1,0 +1,13 @@
+# 默认：仓库内统一存 LF（text=auto 按内容探测）
+* text=auto
+
+# 批处理在 Windows 上必须 CRLF，否则 cmd 在 goto 标签处容易出问题
+*.bat text eol=crlf
+
+# 这些明确按文本处理
+*.java text eol=lf
+*.py    text eol=lf
+*.md    text eol=lf
+*.xml   text eol=lf
+*.iml   text eol=lf
+*.manifest text eol=lf

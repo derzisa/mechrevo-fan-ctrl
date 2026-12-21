@@ -1,0 +1,41 @@
+# ============================================================
+# 机械革命风扇控制工具 —— Git 忽略规则
+# ============================================================
+
+# ---- 打包产物（122.6 MB，含单个 89 MB 的 runtime/lib/modules）----
+/java/dist/
+/java/out/
+/java/build/
+/java/stage/
+/java/package-input/
+/out/
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+
+# ---- IntelliJ IDEA ----
+# 保留 .idea/misc.xml、.idea/modules.xml、*.iml（源码根配置靠它们）
+.idea/workspace.xml
+.idea/libraries/
+.idea/shelf/
+.idea/tasks.xml
+.idea/usage.statistics.xml
+.idea/dictionaries/
+.idea/httpRequests/
+.idea/dataSources/
+.idea/dataSources.local.xml
+.idea/sonarlint/
+*.iws
+
+# ---- 日志与临时文件 ----
+*.log
+logs/
+
+# 本机 Python 解释器路径（仅本机使用，不提交）
+python-path.txt
+
+# ---- 系统 ----
+Thumbs.db
+desktop.ini
+.DS_Store
