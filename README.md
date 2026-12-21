@@ -16,8 +16,9 @@
 ```
 mechrevo-fan-ctrl/
 ├── app/                     Java 图形程序（零第三方依赖，JDK 25 FFM API）
-│   ├── src/                 Ec.java（EC 访问层）、FanControl.java（界面与逻辑）
-│   ├── packaging/           jpackage 用的 DPI manifest
+│   ├── src/                 Ec.java（EC 访问层）、FanGlyph.java（图标）、FanControl.java（界面与逻辑）
+│   ├── packaging/           jpackage 用的 DPI manifest + 应用图标 .ico
+│   ├── tools/               MakeIcon.java（生成 .ico）
 │   ├── dist/                打包产物（.gitignore，不入库）
 │   └── BUILD.md             源码运行 / IDEA 配置 / 重新打包
 ├── python/                  Python 参考实现与实验脚本
@@ -139,6 +140,7 @@ GPU 0xF50 : [0, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200,
 - 实时监控：转速比（最大字号）/ 转速 RPM / 温度，另有当前 EC 模式（1.5 秒刷新）
 - **自动温控（可选）**：勾选后按 CPU/GPU 较高温度自动开关强冷，例如 ≥75℃ 开、≤60℃ 关，防抖。
 - **强冷保持（默认开）**：官方 GCUService 约每 60 分钟会把 `0x751` 重写回它自己的模式。勾选"强冷被官方改回时自动重开"后，程序会在 1.5 秒内检测到并补回，日志记为 `[自动]`。
+- **深色 / 浅色主题**：标题栏右侧一键切换，选择会记在 `%LOCALAPPDATA%\MechrevoFanControl\settings.txt`，下次启动沿用。
 - **关闭窗口 = 退到托盘**，风扇状态不受影响；左键托盘图标打开主窗口，右键弹菜单（打开 / 一键开关强冷 / 退出）。退出前若强冷开着会自动恢复原模式。
 - 运行日志面板 + 同时写入 `%LOCALAPPDATA%\MechrevoFanControl\logs\` 按日期的日志文件
 

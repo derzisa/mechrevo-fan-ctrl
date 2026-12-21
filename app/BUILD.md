@@ -6,8 +6,11 @@ Win32 的 `CreateFileW` / `DeviceIoControl`，**不依赖 JNI、不依赖 JNA、
 ```
 app/
 ├── src/Ec.java              EC 访问层 + 风扇协议常量（FFM 绑定、IOCTL 读写）
-├── src/FanControl.java      界面与全部业务逻辑（强冷开关、看门狗、托盘菜单）
+├── src/FanGlyph.java        风扇图形（窗口/托盘/ico 共用一份画法）
+├── src/FanControl.java      界面与全部业务逻辑（强冷开关、看门狗、托盘菜单、主题）
 ├── packaging/               jpackage 用的 manifest（PerMonitorV2 DPI + UTF-8 代码页）
+│                            以及生成的 MechrevoFanControl.ico
+├── tools/MakeIcon.java      由 FanGlyph 生成多尺寸 .ico
 └── dist/                    打包产物，已在 .gitignore 中排除
 ```
 
@@ -39,6 +42,27 @@ javac -encoding UTF-8 -d out src/Ec.java src/FanControl.java
 java --enable-native-access=ALL-UNNAMED -cp out FanControl
 ```
 
+### 应用图标
+
+窗口图标、托盘图标、任务栏图标（.exe 资源）全部由 `app/src/FanGlyph.java` 画出，
+再由 `app/tools/MakeIcon.java` 打包成多尺寸 `.ico`：
+
+```bash
+cd app
+javac -encoding UTF-8 -d out src/FanGlyph.java tools/MakeIcon.java
+java -cp out MakeIcon packaging/MechrevoFanControl.ico
+```
+
+> `FanGlyph` 改了就重新生成一次。
+> 注意 ICO 是小端结构，`DataOutputStream` 是大端，不能直接拿它写 —— 文件头会被解析成乱码，
+> jpackage 的原生 `iconSwap` 会直接报「无法更新图标」。
+
+打包时带上它，任务栏才不会是 Java 默认的咖啡杯：
+
+```bash
+jpackage ... --icon packaging/MechrevoFanControl.ico ...
+```
+
 ## 重新打包（独立 EXE）
 
 ```bash
@@ -49,6 +73,7 @@ cp packaging/MechrevoFanControl.manifest stage/resource/
 
 jpackage --type app-image --name MechrevoFanControl --app-version 1.5.0 \
   --input stage --main-jar fanctl.jar --resource-dir stage/resource \
+  --icon packaging/MechrevoFanControl.ico \
   --java-options "--enable-native-access=ALL-UNNAMED" \
   --java-options "-Dsun.java2d.dpiaware=true" --dest dist
 ```

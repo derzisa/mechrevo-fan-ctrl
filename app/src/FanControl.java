@@ -25,16 +25,40 @@ import java.time.format.DateTimeFormatter;
  */
 public class FanControl extends JFrame {
 
-    // ==================== 配色 ====================
-    static final Color C_BG     = new Color(0x1A1A1F);
-    static final Color C_PANEL  = new Color(0x25252B);
-    static final Color C_PANEL2 = new Color(0x2E2E36);
-    static final Color C_LINE   = new Color(0x3A3A45);
-    static final Color C_FG     = new Color(0xE8E8EC);
-    static final Color C_DIM    = new Color(0x8E8E99);
-    static final Color C_HOT    = new Color(0xFF6B5E);   // 强冷 亮
-    static final Color C_HOT_D  = new Color(0xC0392B);   // 强冷 暗
-    static final Color C_OK     = new Color(0x2EA884);
+    // ==================== 配色（深 / 浅两套，可运行时切换） ====================
+    // 这些是「活」的字段：所有自绘部件都在绘制那一刻读取它们，
+    // 所以换主题后只要重绘就整体生效，不需要逐个控件重新设色。
+    static Color C_BG, C_PANEL, C_PANEL2, C_LINE, C_FG, C_DIM, C_SUBTLE, C_HOVER, C_HOT, C_HOT_D, C_OK;
+    static boolean darkTheme = true;
+
+    static void applyPalette(boolean dark) {
+        darkTheme = dark;
+        if (dark) {
+            C_BG     = new Color(0x16161B);
+            C_PANEL  = new Color(0x212129);
+            C_PANEL2 = new Color(0x2B2B35);
+            C_LINE   = new Color(0x34343F);
+            C_FG     = new Color(0xECECF1);
+            C_DIM    = new Color(0x90909C);
+            C_SUBTLE = new Color(0x6C6C78);
+            C_HOVER  = new Color(0x2E2E38);
+            C_HOT    = new Color(0xFF6B5E);
+            C_HOT_D  = new Color(0xC0392B);
+            C_OK     = new Color(0x35C08E);
+        } else {
+            C_BG     = new Color(0xF1F2F6);
+            C_PANEL  = new Color(0xFFFFFF);
+            C_PANEL2 = new Color(0xECEEF3);
+            C_LINE   = new Color(0xDCE0E8);
+            C_FG     = new Color(0x1B1D23);
+            C_DIM    = new Color(0x656973);
+            C_SUBTLE = new Color(0x8B8F9A);
+            C_HOVER  = new Color(0xE6E9EF);
+            C_HOT    = new Color(0xE8503F);
+            C_HOT_D  = new Color(0xC0392B);
+            C_OK     = new Color(0x1B9E72);
+        }
+    }
 
     static final String UI = "Microsoft YaHei UI";
     static final Font F_TITLE = new Font(UI, Font.BOLD, 16);
@@ -67,6 +91,8 @@ public class FanControl extends JFrame {
     private JLabel lblHot;
     private LogPane logPane;
     private Timer timer;
+    private ThemeToggle themeBtn;
+    private String connState = "连接中…";
     private TrayIcon trayIcon;
     private JWindow trayGlass;      // 全屏透明玻璃窗，负责"点外部关闭"
     private TrayPopup trayPopup;
@@ -101,36 +127,9 @@ public class FanControl extends JFrame {
         }
     }
 
-    /** 自绘风扇图标（三叶片 + 轴心 + 外圈）。 */
+    /** 风扇图标（画法见 FanGlyph：窗口图标 / 托盘图标 / .ico 共用一份）。 */
     static java.awt.Image fanIcon(int size, Color color) {
-        java.awt.image.BufferedImage img =
-                new java.awt.image.BufferedImage(size, size, java.awt.image.BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g = img.createGraphics();
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        double c = size / 2.0, r = size * 0.33;
-        for (int i = 0; i < 3; i++) {
-            java.awt.geom.Path2D.Double p = new java.awt.geom.Path2D.Double();
-            double a0 = Math.toRadians(i * 120 - 58), a1 = Math.toRadians(i * 120 + 58);
-            double mx = (a0 + a1) / 2;
-            p.moveTo(c, c);
-            p.curveTo(c + r * 0.7 * Math.cos(a0), c + r * 0.7 * Math.sin(a0),
-                      c + r * 1.15 * Math.cos(a0), c + r * 1.15 * Math.sin(a0),
-                      c + r * 1.32 * Math.cos(mx), c + r * 1.32 * Math.sin(mx));
-            p.curveTo(c + r * 1.15 * Math.cos(a1), c + r * 1.15 * Math.sin(a1),
-                      c + r * 0.7 * Math.cos(a1), c + r * 0.7 * Math.sin(a1),
-                      c, c);
-            p.closePath();
-            g.setColor(color);
-            g.fill(p);
-        }
-        g.setColor(color);
-        g.fill(new java.awt.geom.Ellipse2D.Double(
-                c - size * 0.075, c - size * 0.075, size * 0.15, size * 0.15));
-        g.setStroke(new BasicStroke(size * 0.055f));
-        g.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 190));
-        g.draw(new java.awt.geom.Ellipse2D.Double(size * 0.07, size * 0.07, size * 0.86, size * 0.86));
-        g.dispose();
-        return img;
+        return FanGlyph.fan(size, color, size >= 24);
     }
 
     /** 圆形强冷开关按钮 */
@@ -181,7 +180,7 @@ public class FanControl extends JFrame {
                 g2.setPaint(body);
                 g2.fillOval(x, y, size, size);
             } else {
-                Color fill = pressed ? C_PANEL2 : (hover ? new Color(0x32323B) : C_PANEL);
+                Color fill = pressed ? C_PANEL2 : (hover ? C_HOVER : C_PANEL);
                 g2.setColor(fill);
                 g2.fillOval(x, y, size, size);
                 g2.setColor(C_LINE);
@@ -253,8 +252,8 @@ public class FanControl extends JFrame {
         private static final Color P_TEXT  = new Color(0x25, 0x25, 0x2C);
         private static final Color P_HOVER = new Color(0xEA, 0xEA, 0xF1);
         private static final Color P_SEP   = new Color(0xE4, 0xE4, 0xEA);
-        private static final int ITEM_H = 36;
-        private static final int W = 250;
+        private static final int ITEM_H = 32;
+        private static final int W = 196;
 
         private final java.util.List<String> labels = new java.util.ArrayList<>();
         private final java.util.List<Runnable> acts = new java.util.ArrayList<>();
@@ -302,11 +301,16 @@ public class FanControl extends JFrame {
         }
 
         void showAt(java.awt.Point p) {
-            int h = 14;
-            for (String s : labels) h += "__SEP__".equals(s) ? 12 : ITEM_H;
+            int h = 12;
+            for (String s : labels) h += "__SEP__".equals(s) ? 10 : ITEM_H;
             java.awt.Rectangle max = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
-            int x = Math.max(max.x + 8, Math.min(p.x, max.x + max.width - W - 8));
-            int y = Math.max(max.y + 8, Math.min(p.y, max.y + max.height - h - 8));
+            // 菜单落在指针的左上方（留 10px 间隙），而不是压在指针上。
+            // 托盘图标在屏幕右下角，这样菜单就不会把图标盖住。
+            int gap = 10;
+            int x = p.x - W - gap;
+            int y = p.y - h - gap;
+            x = Math.max(max.x + 8, Math.min(x, max.x + max.width - W - 8));
+            y = Math.max(max.y + 8, Math.min(y, max.y + max.height - h - 8));
             setBounds(x, y, W, h);
             setShape(new java.awt.geom.RoundRectangle2D.Double(0, 0, W, h, 10, 10));
             setVisible(true);
@@ -327,18 +331,62 @@ public class FanControl extends JFrame {
                 String label = labels.get(i);
                 if ("__SEP__".equals(label)) {
                     g2.setColor(P_SEP);
-                    g2.drawLine(16, y + 6, w - 16, y + 6);
-                    y += 12;
+                    g2.drawLine(13, y + 5, w - 13, y + 5);
+                    y += 10;
                     continue;
                 }
                 if (i == hover) {
                     g2.setColor(P_HOVER);
-                    g2.fillRoundRect(6, y + 1, w - 12, ITEM_H - 2, 7, 7);
+                    g2.fillRoundRect(5, y + 1, w - 10, ITEM_H - 2, 7, 7);
                 }
                 g2.setColor(P_TEXT);
                 g2.setFont(new Font(UI, Font.PLAIN, 13));
-                g2.drawString(label, 18, y + ITEM_H / 2 + 5);
+                g2.drawString(label, 15, y + ITEM_H / 2 + 5);
                 y += ITEM_H;
+            }
+            g2.dispose();
+        }
+    }
+
+    /** 主题切换按钮：深色显示月牙，浅色显示太阳。 */
+    class ThemeToggle extends JButton {
+        private boolean hover = false;
+        ThemeToggle() {
+            setPreferredSize(new Dimension(32, 32));
+            setContentAreaFilled(false);
+            setFocusPainted(false);
+            setBorderPainted(false);
+            setOpaque(false);
+            setCursor(new Cursor(Cursor.HAND_CURSOR));
+            setToolTipText("切换深色 / 浅色主题");
+            addMouseListener(new MouseAdapter() {
+                @Override public void mouseEntered(MouseEvent e) { hover = true;  repaint(); }
+                @Override public void mouseExited (MouseEvent e) { hover = false; repaint(); }
+            });
+        }
+        @Override protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int s = 18;
+            int x = (getWidth() - s) / 2, y = (getHeight() - s) / 2;
+            if (darkTheme) {
+                java.awt.geom.Area a = new java.awt.geom.Area(
+                        new java.awt.geom.Ellipse2D.Double(x, y, s, s));
+                a.subtract(new java.awt.geom.Area(new java.awt.geom.Ellipse2D.Double(
+                        x + s * 0.45, y - s * 0.20, s * 0.9, s * 0.9)));
+                g2.setColor(hover ? C_FG : C_DIM);
+                g2.fill(a);
+            } else {
+                g2.setColor(hover ? new Color(0xF2A93B) : new Color(0xE8A33D));
+                g2.fill(new java.awt.geom.Ellipse2D.Double(x + 4.5, y + 4.5, s - 9, s - 9));
+                g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                for (int i = 0; i < 8; i++) {
+                    double a2 = Math.toRadians(i * 45.0);
+                    double r1 = s * 0.46, r2 = s * 0.64;
+                    g2.draw(new java.awt.geom.Line2D.Double(
+                            x + s / 2.0 + r1 * Math.cos(a2), y + s / 2.0 + r1 * Math.sin(a2),
+                            x + s / 2.0 + r2 * Math.cos(a2), y + s / 2.0 + r2 * Math.sin(a2)));
+                }
             }
             g2.dispose();
         }
@@ -346,21 +394,20 @@ public class FanControl extends JFrame {
 
     // ==================== 构造 ====================
     public FanControl() {
+        applyPalette(true);
+        loadTheme();
         setTitle("机械革命 · 风扇控制");
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         setSize(620, 850);
         setMinimumSize(new Dimension(540, 780));
         setLocationRelativeTo(null);
-        Color iconColor = new Color(0xD9D9E2);
         setIconImages(java.util.Arrays.asList(
-                fanIcon(16, iconColor), fanIcon(24, iconColor),
-                fanIcon(32, iconColor), fanIcon(48, iconColor)));
+                FanGlyph.fan(16, new Color(0xFF6B5E), false),
+                FanGlyph.fan(24, new Color(0xFF6B5E), false),
+                FanGlyph.fan(32, new Color(0xFF6B5E), true),
+                FanGlyph.fan(48, new Color(0xFF6B5E), true)));
         getContentPane().setBackground(C_BG);
-        setLayout(new BorderLayout());
-
-        add(buildHeader(), BorderLayout.NORTH);
-        add(buildCenter(), BorderLayout.CENTER);
-        add(buildLog(), BorderLayout.SOUTH);
+        buildContent();
 
         addWindowListener(new WindowAdapter() {
             @Override public void windowClosing(WindowEvent e) { onCloseRequest(); }
@@ -370,6 +417,67 @@ public class FanControl extends JFrame {
         openLogFile();
         connect();
         startRefresh();
+    }
+
+    /**
+     * 构建整个内容区。切主题时整体重建一遍，
+     * 这样所有控件的颜色一定和新主题一致（自绘部件本来就会跟着变）。
+     */
+    private void buildContent() {
+        // 重建前先记住需要延续的状态
+        boolean autoOn = chkAuto != null && chkAuto.isSelected();
+        boolean keepOn = chkKeep != null && chkKeep.isSelected();
+        int onVal  = spOn  != null ? (Integer) spOn.getValue()  : 75;
+        int offVal = spOff != null ? (Integer) spOff.getValue() : 60;
+
+        // 注意：必须在 contentPane 上操作。
+        // 直接 frame.removeAll() 会把根面板整个删掉，窗口就空了。
+        Container cp = getContentPane();
+        cp.removeAll();
+        cp.setLayout(new BorderLayout());
+        cp.add(buildHeader(), BorderLayout.NORTH);
+        cp.add(buildCenter(), BorderLayout.CENTER);
+        cp.add(buildLog(), BorderLayout.SOUTH);
+        cp.revalidate();
+        cp.repaint();
+
+        if (chkAuto != null) chkAuto.setSelected(autoOn);
+        if (chkKeep != null) chkKeep.setSelected(keepOn);
+        if (spOn  != null) spOn.setValue(onVal);
+        if (spOff != null) spOff.setValue(offVal);
+        if (toggle != null) toggle.setOn(boosted);
+        updateBoostStateLabel();
+    }
+
+    private void toggleTheme() {
+        applyPalette(!darkTheme);
+        saveTheme();
+        buildContent();
+        updateTrayIcon();
+    }
+
+    private Path settingsFile() {
+        String base = System.getenv("LOCALAPPDATA");
+        if (base == null) base = System.getProperty("java.io.tmpdir");
+        return Paths.get(base, "MechrevoFanControl", "settings.txt");
+    }
+
+    private void loadTheme() {
+        try {
+            Path f = settingsFile();
+            if (Files.exists(f)) {
+                String s = new String(Files.readAllBytes(f), StandardCharsets.UTF_8).trim();
+                if ("light".equalsIgnoreCase(s)) applyPalette(false);
+            }
+        } catch (IOException ignored) {}
+    }
+
+    private void saveTheme() {
+        try {
+            Path f = settingsFile();
+            Files.createDirectories(f.getParent());
+            Files.write(f, (darkTheme ? "dark" : "light").getBytes(StandardCharsets.UTF_8));
+        } catch (IOException ignored) {}
     }
 
     private JPanel buildHeader() {
@@ -384,10 +492,18 @@ public class FanControl extends JFrame {
         title.setForeground(C_FG);
         p.add(title, BorderLayout.WEST);
 
-        lblConn = new JLabel("连接中…");
+        // 右侧：主题切换 + 连接状态
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        right.setBackground(C_BG);
+        themeBtn = new ThemeToggle();
+        themeBtn.addActionListener(e -> toggleTheme());
+        right.add(themeBtn);
+
+        lblConn = new JLabel(connState);
         lblConn.setFont(F_SMALL);
-        lblConn.setForeground(C_DIM);
-        p.add(lblConn, BorderLayout.EAST);
+        lblConn.setForeground(connState.startsWith("已连接") ? C_OK : C_DIM);
+        right.add(lblConn);
+        p.add(right, BorderLayout.EAST);
         return p;
     }
 
@@ -544,7 +660,7 @@ public class FanControl extends JFrame {
         // 第 2 行：转速 RPM
         JLabel rpm = new JLabel("—");
         rpm.setFont(F_RPM);
-        rpm.setForeground(new Color(0xC6, 0xC6, 0xD0));
+        rpm.setForeground(C_FG);
         rpm.setAlignmentX(Component.LEFT_ALIGNMENT);
         JLabel rpmUnit = new JLabel("  RPM");
         rpmUnit.setFont(F_SMALL);
@@ -553,7 +669,7 @@ public class FanControl extends JFrame {
         // 第 3 行：温度
         JLabel temp = new JLabel("—");
         temp.setFont(F_TEMP);
-        temp.setForeground(new Color(0xB0, 0xB0, 0xBC));
+        temp.setForeground(C_DIM);
         temp.setAlignmentX(Component.LEFT_ALIGNMENT);
         JLabel tempUnit = new JLabel("  °C");
         tempUnit.setFont(F_SMALL);
@@ -620,8 +736,10 @@ public class FanControl extends JFrame {
         l.setForeground(C_DIM);
         p.add(l, BorderLayout.NORTH);
 
-        logPane = new LogPane();
-        logPane.setEditable(false);
+        if (logPane == null) {
+            logPane = new LogPane();
+            logPane.setEditable(false);
+        }
         logPane.setBackground(C_PANEL);
         logPane.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
 
@@ -657,7 +775,7 @@ public class FanControl extends JFrame {
     private void setupTray() {
         if (!SystemTray.isSupported()) return;
         try {
-            java.awt.Image img = fanIcon(16, new Color(0xE2E2EA));
+            java.awt.Image img = FanGlyph.tray(16, new Color(0xE2E2EA));
 
             trayIcon = new TrayIcon(img, "机械革命 · 风扇控制");
             trayIcon.setImageAutoSize(true);
@@ -695,6 +813,7 @@ public class FanControl extends JFrame {
                 }
             });
             SystemTray.getSystemTray().add(trayIcon);
+            updateTrayIcon();
         } catch (Exception e) {
             trayIcon = null;
         }
@@ -830,11 +949,13 @@ public class FanControl extends JFrame {
     private void connect() {
         try {
             ec = new Ec();
-            lblConn.setText("已连接 " + ec.device());
+            connState = "已连接 " + ec.device();
+            lblConn.setText(connState);
             lblConn.setForeground(C_OK);
             logPane.append("信息", "EC 连接成功：" + ec.device());
         } catch (Exception ex) {
-            lblConn.setText("连接失败");
+            connState = "连接失败";
+            lblConn.setText(connState);
             lblConn.setForeground(C_HOT);
             logPane.append("错误", "连接失败：" + ex.getMessage() + "（右键以管理员身份运行）");
         }
@@ -857,6 +978,14 @@ public class FanControl extends JFrame {
         lblBoostState.setText(boosted ? "强冷开启中 · 两风扇 100%" : "强冷已关闭 · EC 自动控制");
         lblBoostState.setForeground(boosted ? C_HOT : C_DIM);
         toggle.setOn(boosted);
+        updateTrayIcon();
+    }
+
+    /** 托盘图标跟随状态：强冷时变红，其余按主题取色。 */
+    private void updateTrayIcon() {
+        if (trayIcon == null) return;
+        Color c = boosted ? C_HOT : (darkTheme ? new Color(0xE2E2EA) : new Color(0x4A4E58));
+        trayIcon.setImage(FanGlyph.tray(16, c));
     }
 
     // ==================== 刷新循环 ====================
