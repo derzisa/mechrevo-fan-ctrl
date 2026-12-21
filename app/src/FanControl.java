@@ -188,6 +188,8 @@ public class FanControl extends JFrame {
         if (spOff != null) spOff.setValue(offVal);
         if (toggle != null) toggle.setOn(boosted);
         updateBoostStateLabel();
+        // 重建后立刻刷一次数值，别让指标空着等下一个 1.5 秒周期
+        try { refresh(); } catch (Exception ignored) {}
     }
 
     // ==================== 标题栏 ====================
@@ -299,9 +301,9 @@ public class FanControl extends JFrame {
         // ---- 指标卡 ----
         JPanel cards = new JPanel(new GridLayout(1, 2, 14, 0));
         cards.setOpaque(false);
-        cards.setPreferredSize(new Dimension(0, 182));
-        cpuCard = new MetricCard("CPU 风扇");
-        gpuCard = new MetricCard("GPU 风扇");
+        cards.setPreferredSize(new Dimension(0, 216));
+        cpuCard = new MetricCard("CPU 风扇", new Color(0xFF6B5E));
+        gpuCard = new MetricCard("GPU 风扇", new Color(0x56C7FF));
         cards.add(cpuCard);
         cards.add(gpuCard);
         gbc.gridx = 0; gbc.gridy = 0;
@@ -489,64 +491,91 @@ public class FanControl extends JFrame {
     }
 
     // ==================== 指标卡 ====================
+    /**
+     * 指标卡：整块自绘 —— 玻璃底 + 顶部高光 + 柔和投影 + 渐变发光大数字 + 实时走势曲线。
+     * 用 JLabel 做不到渐变文字和曲线，所以这块直接画。
+     */
     class MetricCard extends JPanel {
-        private final JLabel big, rpm, temp, load;
+        private final String title;
+        private final Color accent;
+        private String duty = "— %", rpm = "— RPM", temp = "—", load = "—";
+        private final Glass.Sparkline spark = new Glass.Sparkline(60);
 
-        MetricCard(String title) {
+        MetricCard(String title, Color accent) {
+            this.title = title;
+            this.accent = accent;
             setOpaque(false);
-            setLayout(new GridBagLayout());
-            setBorder(BorderFactory.createEmptyBorder(15, 18, 15, 18));
-            GridBagConstraints c = new GridBagConstraints();
-            c.fill = GridBagConstraints.HORIZONTAL;
-            c.anchor = GridBagConstraints.WEST;
-            c.weightx = 1;
-
-            JLabel t = new JLabel(title);
-            t.setFont(F_SMALL);
-            t.setForeground(C_DIM);
-            c.gridx = 0; c.gridy = 0; c.gridwidth = 2;
-            add(t, c);
-
-            big = new JLabel("— %");
-            big.setFont(F_BIG);
-            big.setForeground(C_FG);
-            c.gridx = 0; c.gridy = 1; c.gridwidth = 2; c.insets = new Insets(4, 0, 0, 0);
-            add(big, c);
-
-            rpm = new JLabel("— RPM");
-            rpm.setFont(F_MED);
-            rpm.setForeground(C_DIM);
-            c.gridx = 0; c.gridy = 2; c.gridwidth = 2; c.insets = new Insets(0, 0, 10, 0);
-            add(rpm, c);
-
-            temp = new JLabel("—");
-            load = new JLabel("—");
-            addMetricRow(c, 3, "温度", temp);
-            addMetricRow(c, 4, "占用", load);
+            setPreferredSize(new Dimension(0, 216));
+            add(spark);            // 曲线作为子组件，才能正常参与绘制
         }
 
-        /** 一行小指标：左边中文名（YaHei），右边数字（Consolas）。 */
-        private void addMetricRow(GridBagConstraints c, int row, String name, JLabel value) {
-            GridBagConstraints c1 = new GridBagConstraints();
-            c1.anchor = GridBagConstraints.WEST;
-            c1.insets = new Insets(2, 0, 2, 0);
-            JLabel n = new JLabel(name);
-            n.setFont(F_SMALL);
-            n.setForeground(C_SUBTLE);
-            c1.gridx = 0; c1.gridy = row; c1.weightx = 0;
-            add(n, c1);
-            value.setFont(F_MINI);
-            value.setForeground(C_DIM);
-            c1.gridx = 1; c1.gridy = row; c1.weightx = 1; c1.insets = new Insets(2, 12, 2, 0);
-            add(value, c1);
+        void setValues(String duty, String rpm, String temp, String load) {
+            this.duty = duty; this.rpm = rpm; this.temp = temp; this.load = load;
+            repaint();
         }
+
+        void pushSample(float v) { spark.push(v); }
 
         @Override protected void paintComponent(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            Glass.paintCard(g2, new Rectangle2D.Double(0, 0, getWidth(), getHeight()), 18);
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            int w = getWidth(), h = getHeight();
+            int inset = 1;
+            Rectangle2D r = new Rectangle2D.Double(inset, inset, w - inset * 2, h - inset * 2);
+
+            Glass.shadow(g2, r, 20, 6);
+            Glass.paintCard(g2, r, 20);
+
+            int x = 20;
+            g2.setFont(F_SMALL);
+            g2.setColor(C_DIM);
+            g2.drawString(title, x, 28);
+
+            // 大数字：渐变实心字 + 外发光
+            g2.setFont(F_BIG);
+            FontMetrics fmBig = g2.getFontMetrics();
+            int bigW = fmBig.stringWidth(duty);
+            Paint grad = new GradientPaint(
+                    x, 48, accent,
+                    x + bigW, 48, blend(accent, C_FG, 0.5f));
+            Glass.glowText(g2, duty, x, 76, grad, accent);
+
+            g2.setFont(F_MED);
+            g2.setColor(C_DIM);
+            g2.drawString(rpm, x, 102);
+
+            g2.setFont(F_SMALL);
+            g2.setColor(C_SUBTLE);
+            g2.drawString("温度", x, 128);
+            g2.drawString("占用", x, 152);
+            g2.setFont(F_MINI);
+            g2.setColor(tempColor());
+            g2.drawString(temp, x + 42, 128);
+            g2.setColor(C_DIM);
+            g2.drawString(load, x + 42, 152);
+
+            // 走势曲线（子组件，位置在这里定）
+            spark.setBounds(x, 166, w - x - 20, h - 166 - 18);
+            spark.setAccent(accent, darkTheme);
             g2.dispose();
-            super.paintComponent(g);
+        }
+
+        /** 温度偏高时用暖色提醒。 */
+        private Color tempColor() {
+            try {
+                int t = Integer.parseInt(temp.replaceAll("[^0-9]", ""));
+                if (t >= 85) return new Color(0xFF6B5E);
+                if (t >= 75) return new Color(0xE0A33E);
+            } catch (Exception ignored) {}
+            return C_DIM;
+        }
+
+        private static Color blend(Color a, Color b, float t) {
+            return new Color(
+                    (int) (a.getRed() + (b.getRed() - a.getRed()) * t),
+                    (int) (a.getGreen() + (b.getGreen() - a.getGreen()) * t),
+                    (int) (a.getBlue() + (b.getBlue() - a.getBlue()) * t));
         }
     }
 
@@ -1026,16 +1055,18 @@ public class FanControl extends JFrame {
             gpuUsage = gU;
 
             if (cpuCard != null) {
-                cpuCard.big.setText(cD >= 0 ? Ec.rawToPct(cD) + " %" : "— %");
-                cpuCard.rpm.setText(cRpm >= 0 ? cRpm + " RPM" : "— RPM");
-                cpuCard.temp.setText(cT >= 0 ? cT + " °C" : "—");
-                cpuCard.load.setText(cpuUsage >= 0 ? cpuUsage + " %" : "—");
+                cpuCard.setValues(cD >= 0 ? Ec.rawToPct(cD) + " %" : "— %",
+                        cRpm >= 0 ? cRpm + " RPM" : "— RPM",
+                        cT >= 0 ? cT + " °C" : "—",
+                        cpuUsage >= 0 ? cpuUsage + " %" : "—");
+                if (cD >= 0) cpuCard.pushSample((float) (Ec.rawToPct(cD) / 100.0));
             }
             if (gpuCard != null) {
-                gpuCard.big.setText(gD >= 0 ? Ec.rawToPct(gD) + " %" : "— %");
-                gpuCard.rpm.setText(gRpm >= 0 ? gRpm + " RPM" : "— RPM");
-                gpuCard.temp.setText(gT >= 0 ? gT + " °C" : "—");
-                gpuCard.load.setText(gpuUsage >= 0 ? gpuUsage + " %" : "—");
+                gpuCard.setValues(gD >= 0 ? Ec.rawToPct(gD) + " %" : "— %",
+                        gRpm >= 0 ? gRpm + " RPM" : "— RPM",
+                        gT >= 0 ? gT + " °C" : "—",
+                        gpuUsage >= 0 ? gpuUsage + " %" : "—");
+                if (gD >= 0) gpuCard.pushSample((float) (Ec.rawToPct(gD) / 100.0));
             }
             if (lblMode != null) lblMode.setText(Ec.describeMode(mode));
             if (lblHot != null && cT >= 0 && gT >= 0) {
