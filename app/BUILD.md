@@ -18,6 +18,8 @@ app/
 ├── src/ThemeToggle.java     主题切换按钮
 ├── src/Check.java           自绘复选框
 ├── src/NumStepper.java      自绘数值步进器
+├── src/LogPane.java         日志面板（显示 + 写文件）
+├── src/TrayMenu.java        托盘图标 + 右键菜单
 ├── src/FanControl.java      界面与全部业务逻辑（强冷开关、看门狗、托盘菜单、主题）
 ├── packaging/               jpackage 用的 manifest（PerMonitorV2 DPI + UTF-8 代码页）
 │                            以及生成的 MechrevoFanControl.ico

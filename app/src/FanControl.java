@@ -80,13 +80,7 @@ public class FanControl extends JFrame {
     private BufferedImage fallbackBackdrop;
     private BufferedImage bgCache;
 
-    private TrayIcon trayIcon;
-    private JWindow trayGlass;
-    private TrayPopup trayPopup;
-    private java.awt.Point trayPressPoint;
-    private long trayPressAt = 0;
-    private boolean trayDismissedByPress = false;
-    private Timer menuWatch;
+    private TrayMenu tray;          // 托盘图标 + 菜单
 
     // ==================== 构造 ====================
     public FanControl() {
@@ -120,7 +114,11 @@ public class FanControl extends JFrame {
             @Override public void windowClosing(WindowEvent e) { hideToTray(); }
         });
 
-        setupTray();
+        tray = new TrayMenu(theme, new TrayMenu.Actions() {
+            @Override public void openMainWindow() { restoreWindow(); }
+            @Override public void toggleBoost()   { toggleFromTray(); }
+            @Override public void exitApp()       { FanControl.this.exitApp(); }
+        });
         openLogFile();
         connect();
         startRefresh();
@@ -460,8 +458,10 @@ public class FanControl extends JFrame {
         logCard.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
         logCard.setPreferredSize(new Dimension(0, 150));
         if (logPane == null) {
-            logPane = new LogPane();
+            logPane = new LogPane(theme);
             logPane.setEditable(false);
+        } else {
+            logPane.setTheme(theme);
         }
         logPane.setBackground(theme.card);
         logPane.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 4));
@@ -487,281 +487,6 @@ public class FanControl extends JFrame {
         return l;
     }
 
-    // ==================== 日志 ====================
-    class LogPane extends JTextPane {
-        private final DateTimeFormatter TS = DateTimeFormatter.ofPattern("HH:mm:ss");
-
-        void append(String level, String msg) {
-            Color c;
-            switch (level) {
-                case "动作": c = theme.ok;    break;
-                case "自动": c = theme.info;  break;
-                case "警告": c = theme.warn;  break;
-                case "错误": c = theme.hot;    break;
-                default:    c = theme.dim;    break;
-            }
-            String line = LocalDateTime.now().format(TS) + "  [" + level + "] " + msg + "\n";
-            javax.swing.text.SimpleAttributeSet as = new javax.swing.text.SimpleAttributeSet();
-            javax.swing.text.StyleConstants.setForeground(as, c);
-            javax.swing.text.StyleConstants.setFontFamily(as, UI);
-            javax.swing.text.StyleConstants.setFontSize(as, 12);
-            try {
-                int len = getDocument().getLength();
-                getDocument().insertString(len, line, as);
-                setCaretPosition(len);
-            } catch (javax.swing.text.BadLocationException ignored) {}
-            writeFile(line);
-        }
-
-        private void writeFile(String line) {
-            if (logFile == null) return;
-            try {
-                // line 自带 HH:mm:ss，这里只补日期，避免时间戳重复
-                logFile.print(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd")) + " " + line);
-                logFile.flush();
-            } catch (Exception ignored) {}
-        }
-    }
-
-    // ==================== 托盘菜单 ====================
-    static class TrayPopup extends JWindow {
-        private static final Color P_BG    = new Color(0xF7, 0xF7, 0xFA);
-        private static final Color P_LINE  = new Color(0xDD, 0xDD, 0xE5);
-        private static final Color P_TEXT  = new Color(0x25, 0x25, 0x2C);
-        private static final Color P_HOVER = new Color(0xEA, 0xEA, 0xF1);
-        private static final Color P_SEP   = new Color(0xE4, 0xE4, 0xEA);
-        private static final int ITEM_H = 32;
-        private static final int W = 196;
-
-        private final java.util.List<String> labels = new java.util.ArrayList<>();
-        private final java.util.List<Runnable> acts = new java.util.ArrayList<>();
-        private int hover = -1;
-        Runnable onClose;
-
-        TrayPopup(String[] items, Runnable[] actions) {
-            for (int i = 0; i < items.length; i++) {
-                labels.add(items[i]);
-                acts.add(actions[i]);
-            }
-            setAlwaysOnTop(true);
-            setBackground(new Color(0, 0, 0, 0));
-            setFocusable(true);
-            addMouseMotionListener(new java.awt.event.MouseMotionAdapter() {
-                @Override public void mouseMoved(MouseEvent e) { hover = hit(e.getY()); repaint(); }
-            });
-            addMouseListener(new MouseAdapter() {
-                @Override public void mouseExited(MouseEvent e) { hover = -1; repaint(); }
-                @Override public void mousePressed(MouseEvent e) {
-                    int i = hit(e.getY());
-                    setVisible(false);
-                    if (i >= 0 && acts.get(i) != null) acts.get(i).run();
-                    if (onClose != null) onClose.run();
-                }
-            });
-            addKeyListener(new java.awt.event.KeyAdapter() {
-                @Override public void keyPressed(java.awt.event.KeyEvent e) {
-                    if (e.getKeyCode() == java.awt.event.KeyEvent.VK_ESCAPE) {
-                        setVisible(false);
-                        if (onClose != null) onClose.run();
-                    }
-                }
-            });
-        }
-
-        private int hit(int y) {
-            int yy = 7;
-            for (int i = 0; i < labels.size(); i++) {
-                int h = "__SEP__".equals(labels.get(i)) ? 10 : ITEM_H;
-                if (y >= yy && y < yy + h) return "__SEP__".equals(labels.get(i)) ? -1 : i;
-                yy += h;
-            }
-            return -1;
-        }
-
-        void showAt(java.awt.Point p) {
-            int h = 12;
-            for (String s : labels) h += "__SEP__".equals(s) ? 10 : ITEM_H;
-            java.awt.Rectangle max = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
-            // 菜单落在指针的左上方（留 10px 间隙），不会压住托盘图标
-            int gap = 10;
-            int x = p.x - W - gap;
-            int y = p.y - h - gap;
-            x = Math.max(max.x + 8, Math.min(x, max.x + max.width - W - 8));
-            y = Math.max(max.y + 8, Math.min(y, max.y + max.height - h - 8));
-            setBounds(x, y, W, h);
-            setShape(new java.awt.geom.RoundRectangle2D.Double(0, 0, W, h, 12, 12));
-            setVisible(true);
-            requestFocusInWindow();
-        }
-
-        @Override public void paint(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            int w = getWidth(), h = getHeight();
-            g2.setColor(P_BG);
-            g2.fillRoundRect(0, 0, w - 1, h - 1, 12, 12);
-            g2.setColor(P_LINE);
-            g2.drawRoundRect(0, 0, w - 1, h - 1, 12, 12);
-
-            int y = 7;
-            for (int i = 0; i < labels.size(); i++) {
-                String label = labels.get(i);
-                if ("__SEP__".equals(label)) {
-                    g2.setColor(P_SEP);
-                    g2.drawLine(13, y + 5, w - 13, y + 5);
-                    y += 10;
-                    continue;
-                }
-                if (i == hover) {
-                    g2.setColor(P_HOVER);
-                    g2.fillRoundRect(5, y + 1, w - 10, ITEM_H - 2, 7, 7);
-                }
-                g2.setColor(P_TEXT);
-                g2.setFont(new Font(UI, Font.PLAIN, 13));
-                g2.drawString(label, 15, y + ITEM_H / 2 + 5);
-                y += ITEM_H;
-            }
-            g2.dispose();
-        }
-    }
-
-    // ==================== 托盘 ====================
-    private void setupTray() {
-        if (!SystemTray.isSupported()) return;
-        try {
-            java.awt.Image img = FanGlyph.tray(trayIconPixels(), new Color(0xE2, 0xE2, 0xEA));
-            trayIcon = new TrayIcon(img, "机械革命 · 风扇控制");
-            // 必须开着自动缩放：关掉后 Java 把位图原样丢给系统，
-            // 系统按 16px 格子画，细圆环会被压断（看起来像缺了一截的弧）。
-            trayIcon.setImageAutoSize(true);
-            trayIcon.addActionListener(e -> {
-                if (trayPopup != null && trayPopup.isVisible()) { hideTrayMenu(); return; }
-                restoreWindow();
-            });
-            trayIcon.addMouseListener(new MouseAdapter() {
-                @Override public void mousePressed(MouseEvent e) {
-                    // 菜单开着时再按图标：先关菜单，且这次松开不要再弹
-                    if (trayPopup != null && trayPopup.isVisible()) {
-                        hideTrayMenu();
-                        trayDismissedByPress = true;
-                        return;
-                    }
-                    if (!isRight(e)) return;
-                    trayPressPoint = java.awt.MouseInfo.getPointerInfo().getLocation();
-                    trayPressAt = System.currentTimeMillis();
-                }
-                @Override public void mouseReleased(MouseEvent e) {
-                    if (trayDismissedByPress) { trayDismissedByPress = false; return; }
-                    if (!isRight(e)) return;
-                    // 按下后指针明显移动 = 用户在拖拽托盘图标（排序 / 拖进隐藏栏），不弹菜单
-                    if (trayPressPoint != null) {
-                        java.awt.Point now = java.awt.MouseInfo.getPointerInfo().getLocation();
-                        if (now.distance(trayPressPoint) > 8) { trayPressPoint = null; return; }
-                    }
-                    if (System.currentTimeMillis() - trayPressAt > 900) { trayPressPoint = null; return; }
-                    trayPressPoint = null;
-                    showTrayMenu();
-                }
-            });
-            SystemTray.getSystemTray().add(trayIcon);
-            updateTrayIcon();
-        } catch (Exception e) {
-            trayIcon = null;
-        }
-    }
-
-    private boolean isRight(MouseEvent e) {
-        return e.getButton() == MouseEvent.BUTTON3 || e.isPopupTrigger();
-    }
-
-    private void showTrayMenu() {
-        if (trayPopup != null && trayPopup.isVisible()) return;
-        try {
-            if (trayGlass == null) {
-                trayGlass = new JWindow();
-                trayGlass.setBackground(new Color(0, 0, 0, 0));
-                trayGlass.setAlwaysOnTop(true);
-                trayGlass.addMouseListener(new MouseAdapter() {
-                    @Override public void mousePressed(MouseEvent e) { swallowOrClose(); }
-                    @Override public void mouseClicked(MouseEvent e) { swallowOrClose(); }
-                });
-            }
-            trayGlass.setBounds(GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds());
-            trayGlass.setVisible(true);
-            // 任务栏本身在 TOPMOST 层，光靠 setAlwaysOnTop 会被它盖住，
-            // 导致点托盘/任务栏收不到菜单。提到最前并取得焦点。
-            trayGlass.toFront();
-            trayGlass.requestFocus();
-
-            String boostLabel = isBoostOn() ? "一键关闭强冷" : "一键开启强冷";
-            trayPopup = new TrayPopup(
-                    new String[]{"打开主界面", boostLabel, "__SEP__", "退出"},
-                    new Runnable[]{this::restoreWindow, this::toggleFromTray, null, this::exitApp});
-            trayPopup.onClose = this::hideTrayMenu;
-            trayPopup.showAt(java.awt.MouseInfo.getPointerInfo().getLocation());
-            // 菜单要拿到键盘焦点，ESC 才能生效
-            trayPopup.toFront();
-            trayPopup.requestFocus();
-            startMenuWatch();
-        } catch (Exception ignored) {}
-    }
-
-    /**
-     * 菜单的兜底关闭器。
-     * 玻璃窗只能收到落在自己身上的点击；而任务栏、其它程序的窗口在窗口层级上
-     * 排在玻璃窗之前，点它们时点击被吃掉，菜单就收不掉。
-     * 这里直接读全局鼠标键状态：只要鼠标键在菜单之外被按下，就收起菜单。
-     */
-    private void startMenuWatch() {
-        stopMenuWatch();
-        menuWatch = new Timer(40, e -> {
-            if (trayPopup == null || !trayPopup.isVisible()) { stopMenuWatch(); return; }
-            try {
-                java.awt.Point p = java.awt.MouseInfo.getPointerInfo().getLocation();
-                java.awt.Rectangle r = trayPopup.getBounds();
-                if (!r.contains(p) && Ec.anyMouseButtonDown()) hideTrayMenu();
-            } catch (Exception ignored) {}
-        });
-        menuWatch.setRepeats(true);
-        menuWatch.start();
-    }
-
-    private void stopMenuWatch() {
-        if (menuWatch != null) { menuWatch.stop(); menuWatch = null; }
-    }
-
-    private void swallowOrClose() {
-        hideTrayMenu();
-    }
-
-    private void hideTrayMenu() {
-        stopMenuWatch();
-        if (trayPopup != null) trayPopup.setVisible(false);
-        if (trayGlass != null) trayGlass.setVisible(false);
-    }
-
-    /** 托盘图标的物理像素尺寸（考虑系统缩放），避免 Windows 把 16px 图放大导致模糊。 */
-    private static int trayIconPixels() {
-        int base = 16;
-        try {
-            base = SystemTray.getSystemTray().getTrayIconSize().width;
-        } catch (Throwable ignored) {}
-        double scale = 1;
-        try {
-            java.awt.GraphicsConfiguration gc = GraphicsEnvironment.getLocalGraphicsEnvironment()
-                    .getDefaultScreenDevice().getDefaultConfiguration();
-            scale = gc.getDefaultTransform().getScaleX();
-        } catch (Throwable ignored) {}
-        return Math.max(16, (int) Math.round(base * scale));
-    }
-
-    /** 托盘图标跟随状态：强冷时变红，其余按主题取色。 */
-    private void updateTrayIcon() {
-        if (trayIcon == null) return;
-        Color c = isBoostOn() ? theme.hot : (theme.dark ? new Color(0xE2, 0xE2, 0xEA) : new Color(0x4A, 0x4E, 0x58));
-        trayIcon.setImage(FanGlyph.tray(trayIconPixels(), c));
-    }
-
     private void toggleFromTray() {
         if (ec == null) { restoreWindow(); return; }
         if (boost != null) boost.toggle("托盘");
@@ -776,18 +501,16 @@ public class FanControl extends JFrame {
 
     private void hideToTray() {
         setVisible(false);
-        if (trayIcon != null) {
-            trayIcon.displayMessage("机械革命 · 风扇控制",
-                    "已最小化到托盘，风扇状态不受影响。", TrayIcon.MessageType.INFO);
+        if (tray != null) {
+            tray.notify("机械革命 · 风扇控制", "已最小化到托盘，风扇状态不受影响。");
         }
     }
 
     private void exitApp() {
         if (boost != null) boost.restoreBeforeExit();
         if (timer != null) timer.stop();
-        if (menuWatch != null) menuWatch.stop();
         if (metrics != null) metrics.stop();
-        if (trayIcon != null) SystemTray.getSystemTray().remove(trayIcon);
+        if (tray != null) tray.dispose();
         if (ec != null) ec.close();
         if (logFile != null) logFile.close();
         dispose();
@@ -828,7 +551,7 @@ public class FanControl extends JFrame {
         lblBoostState.setText(isBoostOn() ? "强冷开启中 · 两风扇 100%" : "强冷已关闭 · EC 自动控制");
         lblBoostState.setForeground(isBoostOn() ? theme.hot : theme.dim);
         if (toggle != null) toggle.setOn(isBoostOn());
-        updateTrayIcon();
+        if (tray != null) tray.setBoostOn(isBoostOn());
     }
 
     private void startRefresh() {
@@ -901,7 +624,8 @@ public class FanControl extends JFrame {
         setBackground(theme.bg);
         saveTheme();
         buildContent();
-        updateTrayIcon();
+        if (tray != null) tray.setTheme(theme);
+        if (tray != null) tray.setBoostOn(isBoostOn());
         // 整窗同步重画一次：换主题后旧主题的残像素必须立刻盖掉
         try {
             getRootPane().paintImmediately(0, 0, getWidth(), getHeight());
