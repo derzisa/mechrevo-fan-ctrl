@@ -29,61 +29,21 @@ public final class Glass {
 
     // ==================== 绘制工具 ====================
 
-    /** 柔和投影：几层递减的半透明圆角矩形往下错开。 */
-    public static void shadow(Graphics2D g2, Rectangle2D r, double radius, int spread) {
-        Color c = dark ? new Color(0, 0, 0, 9) : new Color(0x16, 0x24, 0x40, 10);
-        for (int i = spread; i >= 1; i--) {
-            g2.setColor(c);
-            g2.fill(new RoundRectangle2D.Double(
-                    r.getX() - i * 0.5, r.getY() + i * 0.7,
-                    r.getWidth() + i, r.getHeight() + i * 0.6,
-                    radius + i, radius + i));
-        }
-    }
-
-    /** 玻璃卡片：明显亮于背景 + 顶部高光 + 底部渐隐 + 细边。 */
+    /**
+     * 卡片：**一块不透明的圆角面板** + 一条细边。
+     *
+     * 刻意不做「半透明玻璃 + 投影 + 缓存位图」：
+     * 半透明的表面叠在已画好的像素上，局部重绘时就会拼出一块块矩形，
+     * 换主题时旧像素还会从底下透出来。实心面板最省心也最干净。
+     */
     public static void paintCard(Graphics2D g2, Rectangle2D r, double radius) {
         RoundRectangle2D shape = new RoundRectangle2D.Double(
                 r.getX(), r.getY(), r.getWidth(), r.getHeight(), radius, radius);
-
-        if (dark) {
-            g2.setPaint(new GradientPaint(
-                    (float) r.getX(), (float) r.getY(), new Color(255, 255, 255, 36),
-                    (float) r.getX(), (float) (r.getY() + r.getHeight()), new Color(255, 255, 255, 12)));
-            g2.fill(shape);
-
-            g2.setPaint(new GradientPaint(
-                    (float) r.getX(), (float) r.getY(), new Color(255, 255, 255, 150),
-                    (float) r.getX(), (float) (r.getY() + r.getHeight() * 0.35f), new Color(255, 255, 255, 0)));
-            g2.setStroke(new BasicStroke(1.2f));
-            g2.draw(new Line2D.Double(r.getX() + radius * 0.5, r.getY() + 0.6,
-                    r.getMaxX() - radius * 0.5, r.getY() + 0.6));
-
-            g2.setColor(new Color(255, 255, 255, 42));
-            g2.setStroke(new BasicStroke(1f));
-            g2.draw(shape);
-        } else {
-            // 浅色：实心白面，往下略微转冷，边缘一条细灰线把卡片「切」出来
-            g2.setPaint(new GradientPaint(
-                    (float) r.getX(), (float) r.getY(), new Color(255, 255, 255, 255),
-                    (float) r.getX(), (float) (r.getY() + r.getHeight()), new Color(0xF4, 0xF7, 0xFC, 255)));
-            g2.fill(shape);
-
-            // 左上角柔光：让白面看起来是被照亮的，而不是一块死白
-            Shape clip = g2.getClip();
-            g2.clip(shape);
-            float rr = (float) Math.max(r.getWidth(), r.getHeight()) * 0.9f;
-            g2.setPaint(new RadialGradientPaint(
-                    (float) (r.getX() + r.getWidth() * 0.26), (float) (r.getY() + r.getHeight() * 0.06),
-                    rr, new float[]{0f, 1f},
-                    new Color[]{new Color(255, 255, 255, 225), new Color(255, 255, 255, 0)}));
-            g2.fill(shape);
-            g2.setClip(clip);
-
-            g2.setColor(new Color(0xE0, 0xE6, 0xF1));
-            g2.setStroke(new BasicStroke(1f));
-            g2.draw(shape);
-        }
+        g2.setColor(dark ? new Color(0x22, 0x22, 0x2B) : new Color(0xFF, 0xFF, 0xFF));
+        g2.fill(shape);
+        g2.setColor(dark ? new Color(0x38, 0x38, 0x45) : new Color(0xDF, 0xE5, 0xF0));
+        g2.setStroke(new BasicStroke(1f));
+        g2.draw(shape);
     }
 
     /**

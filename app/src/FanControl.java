@@ -35,7 +35,7 @@ public class FanControl extends JFrame {
     // ==================== 配色（深 / 浅两套，可运行时切换） ====================
     // 自绘部件都在绘制那一刻读取它们，换主题后重绘即整体生效。
     static Color C_BG, C_BG_TOP, C_BG_BOT, C_PANEL, C_LINE, C_FG, C_DIM, C_SUBTLE;
-    static Color C_HOT, C_HOT_D, C_OK, C_SCROLL, C_CTRL, C_WARN, C_INFO;
+    static Color C_HOT, C_HOT_D, C_OK, C_SCROLL, C_CTRL, C_WARN, C_INFO, C_CARD;
     static boolean darkTheme = true;
 
     static void applyPalette(boolean dark) {
@@ -54,14 +54,15 @@ public class FanControl extends JFrame {
             C_HOT_D  = new Color(0xC0, 0x39, 0x2B);
             C_OK     = new Color(0x35, 0xC0, 0x8E);
             C_SCROLL = new Color(0x18, 0x18, 0x1E);
+            C_CARD   = new Color(0x22, 0x22, 0x2B);
             C_CTRL   = new Color(0x7B, 0x8C, 0xFF);
             C_WARN   = new Color(0xE0, 0xA3, 0x3E);
             C_INFO   = new Color(0x5B, 0x9B, 0xD5);
         } else {
             // 浅色：底是冷调灰蓝，卡片是纯白 —— 白叠在白上会糊成一片，
             // 必须靠「略暗的底 + 细边 + 柔影」把层次拉开。
-            C_BG_TOP = new Color(0xF9, 0xFA, 0xFD);
-            C_BG_BOT = new Color(0xE4, 0xE9, 0xF3);
+            C_BG_TOP = new Color(0xF1, 0xF4, 0xFA);
+            C_BG_BOT = new Color(0xDD, 0xE3, 0xEF);
             C_BG     = C_BG_TOP;
             C_PANEL  = new Color(0xFF, 0xFF, 0xFF);
             C_LINE   = new Color(0xE1, 0xE7, 0xF1);
@@ -72,6 +73,7 @@ public class FanControl extends JFrame {
             C_HOT_D  = new Color(0xC2, 0x34, 0x2C);
             C_OK     = new Color(0x11, 0x8C, 0x63);
             C_SCROLL = new Color(0xEF, 0xF2, 0xF8);
+            C_CARD   = new Color(0xFF, 0xFF, 0xFF);
             C_CTRL   = new Color(0x3B, 0x5B, 0xD9);
             C_WARN   = new Color(0xB8, 0x7A, 0x12);
             C_INFO   = new Color(0x2C, 0x7B, 0xE5);
@@ -484,17 +486,8 @@ public class FanControl extends JFrame {
             @Override protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                // 日志区用实底：半透明会把屏幕上的旧像素透出来（窗口覆盖旧窗口时会看到重影）
-                g2.setColor(C_PANEL);
-                g2.fill(new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), 16, 16));
-                g2.setColor(C_LINE);
-                g2.setStroke(new BasicStroke(1f));
-                g2.draw(new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), 16, 16));
-                // 顶部一条内高光，卡片才有厚度
-                g2.setPaint(new GradientPaint(0, 0,
-                        new Color(255, 255, 255, darkTheme ? 22 : 200),
-                        0, 26, new Color(255, 255, 255, 0)));
-                g2.fill(new RoundRectangle2D.Double(1, 1, getWidth() - 2, 26, 15, 15));
+                // 日志区必须是不透明的，否则窗口覆盖旧窗口时会看到重影
+                Glass.paintCard(g2, new Rectangle2D.Double(1, 1, getWidth() - 2, getHeight() - 2), 16);
                 g2.dispose();
                 super.paintComponent(g);
             }
@@ -506,7 +499,7 @@ public class FanControl extends JFrame {
             logPane = new LogPane();
             logPane.setEditable(false);
         }
-        logPane.setBackground(C_PANEL);
+        logPane.setBackground(C_CARD);
         logPane.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 4));
         logPane.setPreferredSize(new Dimension(0, 120));
         JScrollPane sp = new JScrollPane(logPane);
@@ -551,9 +544,9 @@ public class FanControl extends JFrame {
                 g2.draw(new Line2D.Double(4, y + 8.2, 6.7, y + 11));
                 g2.draw(new Line2D.Double(6.7, y + 11, 12, y + 5));
             } else {
-                g2.setColor(darkTheme ? new Color(255, 255, 255, 16) : new Color(255, 255, 255, 255));
+                g2.setColor(darkTheme ? new Color(0x2C, 0x2C, 0x37) : new Color(255, 255, 255, 255));
                 g2.fill(box);
-                g2.setColor(darkTheme ? new Color(255, 255, 255, 58) : new Color(0xC6, 0xD0, 0xE0));
+                g2.setColor(darkTheme ? new Color(0x44, 0x44, 0x52) : new Color(0xC6, 0xD0, 0xE0));
                 g2.setStroke(new BasicStroke(1.2f));
                 g2.draw(box);
             }
@@ -620,9 +613,9 @@ public class FanControl extends JFrame {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int w = getWidth(), h = getHeight();
             RoundRectangle2D rr = new RoundRectangle2D.Double(0.5, 0.5, w - 1, h - 1, 8, 8);
-            g2.setColor(darkTheme ? new Color(255, 255, 255, 16) : new Color(255, 255, 255, 255));
+            g2.setColor(darkTheme ? new Color(0x2C, 0x2C, 0x37) : new Color(255, 255, 255, 255));
             g2.fill(rr);
-            g2.setColor(darkTheme ? new Color(255, 255, 255, 36) : new Color(0xD5, 0xDD, 0xEB));
+            g2.setColor(darkTheme ? new Color(0x44, 0x44, 0x52) : new Color(0xD5, 0xDD, 0xEB));
             g2.setStroke(new BasicStroke(1f));
             g2.draw(rr);
             g2.setFont(F_BOLD);
@@ -654,9 +647,6 @@ public class FanControl extends JFrame {
         private String duty = "— %", rpm = "— RPM", temp = "—", load = "—";
         private final Glass.Sparkline spark;
         private final NumberView number;
-        private java.awt.image.BufferedImage cardBg;
-        private int bgW = 0, bgH = 0;
-        private static final int PAD = 10;   // 投影留边
 
         MetricCard(String title, Color accent, Glass.Sparkline spark) {
             this.title = title;
@@ -682,25 +672,6 @@ public class FanControl extends JFrame {
 
         void pushSample(float v) { spark.push(v); }
 
-        /** 生成/复用卡片底图（玻璃渐变 + 柔和投影）。 */
-        private void ensureCardBg(int w, int h) {
-            if (cardBg != null && bgW == w && bgH == h) return;
-            // 投影会往外扩一圈，位图要留边，否则柔影会被裁掉
-            int pw = Math.max(1, w + PAD * 2), ph = Math.max(1, h + PAD * 2);
-            java.awt.image.BufferedImage img =
-                    new java.awt.image.BufferedImage(pw, ph,
-                            java.awt.image.BufferedImage.TYPE_INT_ARGB);
-            Graphics2D bg = img.createGraphics();
-            bg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            Rectangle2D r = new Rectangle2D.Double(PAD + 1, PAD + 1,
-                    Math.max(1, w - 2), Math.max(1, h - 2));
-            Glass.shadow(bg, r, 20, 6);
-            Glass.paintCard(bg, r, 20);
-            bg.dispose();
-            cardBg = img;
-            bgW = w; bgH = h;
-        }
-
         @Override public void doLayout() {
             int w = getWidth(), h = getHeight();
             // 大数字靠左，右边 104px 让给「温度 / 占用」两行
@@ -721,21 +692,8 @@ public class FanControl extends JFrame {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             int w = getWidth(), h = getHeight();
-            int inset = 1;
-            Rectangle2D r = new Rectangle2D.Double(inset, inset, w - inset * 2, h - inset * 2);
-
-            // 玻璃底 + 投影很贵（渐变 + 6 层阴影），缓存成位图，动画帧只 blit
-            ensureCardBg(w, h);
-            if (cardBg != null) {
-                Rectangle clip = g2.getClipBounds();
-                if (clip == null) {
-                    g2.drawImage(cardBg, -PAD, -PAD, null);
-                } else {
-                    g2.drawImage(cardBg,
-                            clip.x + PAD, clip.y + PAD, clip.width, clip.height,
-                            clip.x, clip.y, clip.width, clip.height, null);
-                }
-            }
+            // 实心面板：局部重绘时被覆盖的永远是同一块底色，不会拼出色块
+            Glass.paintCard(g2, new Rectangle2D.Double(1, 1, w - 2, h - 2), 20);
 
             int x = 20;
             g2.setFont(F_SMALL);
