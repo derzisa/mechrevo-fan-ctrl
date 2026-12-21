@@ -57,12 +57,7 @@ public class FanControl extends JFrame {
 
     // ==================== 状态 ====================
     private Ec ec;
-    private boolean boosted = false;      // EC 当前是否处于强冷
-    private boolean boostWanted = false;  // 用户意图：想要强冷开着
-    private int savedMode = 0x00;         // 开强冷前的 0x751 值
-    private long lastReassertAt = 0;
-    private int reassertCount = 0;
-    private boolean busy = false;
+    private BoostController boost;        // 强冷业务（独立于界面）
     private int cpuUsage = -1;
     private int gpuUsage = -1;
     private String connState = "连接中…";
@@ -70,6 +65,8 @@ public class FanControl extends JFrame {
 
     // ==================== 组件 ====================
     private JLabel lblConn, lblMode, lblBoostState, lblHot;
+    private boolean isBoostOn() { return boost != null && boost.isOn(); }
+
     private MetricCard cpuCard, gpuCard;
     private Glass.Sparkline cpuSpark, gpuSpark;   // 换主题时用于搬运曲线历史
     private RoundToggle toggle;
@@ -173,7 +170,7 @@ public class FanControl extends JFrame {
         if (chkKeep != null) chkKeep.setSelected(keepOn);
         if (spOn  != null) spOn.setValue(onVal);
         if (spOff != null) spOff.setValue(offVal);
-        if (toggle != null) toggle.setOn(boosted);
+        if (toggle != null) toggle.setOn(isBoostOn());
         updateBoostStateLabel();
         // 重建后立刻刷一次数值，别让指标空着等下一个 1.5 秒周期
         try { refresh(); } catch (Exception ignored) {}
@@ -1153,7 +1150,7 @@ public class FanControl extends JFrame {
             trayGlass.toFront();
             trayGlass.requestFocus();
 
-            String boostLabel = boosted ? "一键关闭强冷" : "一键开启强冷";
+            String boostLabel = isBoostOn() ? "一键关闭强冷" : "一键开启强冷";
             trayPopup = new TrayPopup(
                     new String[]{"打开主界面", boostLabel, "__SEP__", "退出"},
                     new Runnable[]{this::restoreWindow, this::toggleFromTray, null, this::exitApp});
@@ -1218,13 +1215,13 @@ public class FanControl extends JFrame {
     /** 托盘图标跟随状态：强冷时变红，其余按主题取色。 */
     private void updateTrayIcon() {
         if (trayIcon == null) return;
-        Color c = boosted ? theme.hot : (theme.dark ? new Color(0xE2, 0xE2, 0xEA) : new Color(0x4A, 0x4E, 0x58));
+        Color c = isBoostOn() ? theme.hot : (theme.dark ? new Color(0xE2, 0xE2, 0xEA) : new Color(0x4A, 0x4E, 0x58));
         trayIcon.setImage(FanGlyph.tray(trayIconPixels(), c));
     }
 
     private void toggleFromTray() {
         if (ec == null) { restoreWindow(); return; }
-        setBoost(!boosted, "托盘");
+        if (boost != null) boost.toggle("托盘");
     }
 
     private void restoreWindow() {
@@ -1243,9 +1240,7 @@ public class FanControl extends JFrame {
     }
 
     private void exitApp() {
-        if (boosted && ec != null) {
-            try { restoreMode(); } catch (Exception ignored) {}
-        }
+        if (boost != null) boost.restoreBeforeExit();
         if (timer != null) timer.stop();
         if (menuWatch != null) menuWatch.stop();
         if (gpuPoller != null) gpuPoller.running = false;
@@ -1260,6 +1255,12 @@ public class FanControl extends JFrame {
     private void connect() {
         try {
             ec = new Ec();
+            boost = new BoostController(ec, new BoostController.Listener() {
+                @Override public void onBoostChanged(boolean on) { updateBoostStateLabel(); }
+                @Override public void onLog(String level, String msg) {
+                    if (logPane != null) logPane.append(level, msg);
+                }
+            });
             connState = "已连接 " + ec.device();
             if (lblConn != null) { lblConn.setText(connState); lblConn.setForeground(theme.ok); }
             logPane.append("信息", "EC 连接成功：" + ec.device());
@@ -1271,22 +1272,18 @@ public class FanControl extends JFrame {
         if (ec != null) {
             int m = ec.read(Ec.ADDR_FAN_MODE);
             if (m >= 0) {
-                savedMode = m & ~Ec.BIT_BOOST;
-                boosted = (m & Ec.BIT_BOOST) != 0;
-                boostWanted = boosted;
-                if (toggle != null) toggle.setOn(boosted);
-                updateBoostStateLabel();
+                boost.syncFromEc(m);
                 logPane.append("信息", "当前模式 " + Ec.describeMode(m)
-                        + (boosted ? "（强冷已开启）" : ""));
+                        + (isBoostOn() ? "（强冷已开启）" : ""));
             }
         }
     }
 
     private void updateBoostStateLabel() {
         if (lblBoostState == null) return;
-        lblBoostState.setText(boosted ? "强冷开启中 · 两风扇 100%" : "强冷已关闭 · EC 自动控制");
-        lblBoostState.setForeground(boosted ? theme.hot : theme.dim);
-        if (toggle != null) toggle.setOn(boosted);
+        lblBoostState.setText(isBoostOn() ? "强冷开启中 · 两风扇 100%" : "强冷已关闭 · EC 自动控制");
+        lblBoostState.setForeground(isBoostOn() ? theme.hot : theme.dim);
+        if (toggle != null) toggle.setOn(isBoostOn());
         updateTrayIcon();
     }
 
@@ -1305,7 +1302,7 @@ public class FanControl extends JFrame {
     }
 
     private void refresh() {
-        if (ec == null || busy) return;
+        if (ec == null || (boost != null && boost.isBusy())) return;
         try {
             int cRpm = ec.readWordBE(Ec.ADDR_CPU_FAN_RPM_HI, Ec.ADDR_CPU_FAN_RPM_LO);
             int gRpm = ec.readWordBE(Ec.ADDR_GPU_FAN_RPM_HI, Ec.ADDR_GPU_FAN_RPM_LO);
@@ -1338,18 +1335,8 @@ public class FanControl extends JFrame {
                 lblHot.setText("取 CPU / GPU 较高温度 · 当前最高 " + Math.max(cT, gT) + " °C");
             }
 
-            if (mode >= 0) {
-                boolean now = (mode & Ec.BIT_BOOST) != 0;
-                if (now != boosted) {
-                    if (!now && boostWanted && chkKeep != null && chkKeep.isSelected()) {
-                        reassertBoost(mode);
-                    } else {
-                        logPane.append("警告", "检测到强冷状态被外部改变：" + Ec.describeMode(mode)
-                                + "（可能与官方控制台冲突）");
-                        boosted = now;
-                        updateBoostStateLabel();
-                    }
-                }
+            if (mode >= 0 && boost != null) {
+                boost.onModeRead(mode, chkKeep != null && chkKeep.isSelected());
             }
 
             autoLogic(cT, gT);
@@ -1359,104 +1346,24 @@ public class FanControl extends JFrame {
     }
 
     // ==================== 强冷开关 ====================
-    private long lastManualToggleAt = 0;
-
+    /**
+     * 界面唯一的强冷入口：只转发意图。
+     * 「怎么写 EC、什么时候补回、什么时候恢复原模式」全在 BoostController 里，
+     * 界面不碰寄存器。
+     */
     private void onToggleBoost() {
-        if (ec == null) {
+        if (boost == null) {
             logPane.append("错误", "EC 未连接，无法操作");
             return;
         }
-        if (busy) return;
-        // 连点去抖：一次操作至少间隔 400ms，防止把 EC 和日志刷成刷屏
-        long now = System.currentTimeMillis();
-        if (now - lastManualToggleAt < 400) return;
-        lastManualToggleAt = now;
-        setBoost(!boosted, "手动");
+        boost.toggle("手动");
     }
 
-    private void setBoost(boolean on, String source) {
-        busy = true;
-        try {
-            if (on) {
-                int old = ec.setBit(Ec.ADDR_FAN_MODE, Ec.BIT_BOOST);
-                if (old < 0) {
-                    logPane.append("错误", "开启强冷失败：" + ec.lastError());
-                    busy = false;
-                    return;
-                }
-                savedMode = old & ~Ec.BIT_BOOST;
-                ec.write(Ec.ADDR_BOOST_TRIGGER, 0x04);
-                boosted = true;
-                boostWanted = true;
-                int after = ec.read(Ec.ADDR_FAN_MODE);
-                if (after >= 0 && (after & Ec.BIT_BOOST) == 0) {
-                    logPane.append("警告", "强冷位写入后又被清除（0x751 读回 0x"
-                            + String.format("%02X", after) + "），可能被官方服务覆盖");
-                } else {
-                    logPane.append("动作", source + "开启强冷（0x751: 0x"
-                            + String.format("%02X", old) + " → 0x"
-                            + String.format("%02X", after < 0 ? -1 : after) + "）");
-                }
-            } else {
-                restoreMode();
-                boostWanted = false;
-                logPane.append("动作", source + "关闭强冷，已恢复模式 0x"
-                        + String.format("%02X", savedMode) + "（" + Ec.describeMode(savedMode) + "）");
-            }
-            updateBoostStateLabel();
-        } catch (Exception ex) {
-            logPane.append("错误", "操作失败：" + ex.getMessage());
-        } finally {
-            busy = false;
-        }
-    }
-
-    /** 被官方服务改回后自动补回强冷（5 秒内最多补一次，避免来回抖动）。 */
-    private void reassertBoost(int mode) {
-        long now = System.currentTimeMillis();
-        if (now - lastReassertAt < 5000) return;
-        lastReassertAt = now;
-        try {
-            int old = ec.setBit(Ec.ADDR_FAN_MODE, Ec.BIT_BOOST);
-            if (old < 0) {
-                logPane.append("错误", "自动重开强冷失败：" + ec.lastError());
-                return;
-            }
-            ec.write(Ec.ADDR_BOOST_TRIGGER, 0x04);
-            int after = ec.read(Ec.ADDR_FAN_MODE);
-            reassertCount++;
-            if (after >= 0 && (after & Ec.BIT_BOOST) != 0) {
-                boosted = true;
-                logPane.append("自动", "官方服务把模式改回 " + Ec.describeMode(mode)
-                        + "，已自动重新开启强冷（累计第 " + reassertCount + " 次）");
-            } else {
-                boosted = false;
-                logPane.append("警告", "自动重开失败，0x751 读回 0x"
-                        + String.format("%02X", after) + "，可能被官方服务持续压制");
-            }
-            updateBoostStateLabel();
-        } catch (Exception ex) {
-            logPane.append("错误", "自动重开异常：" + ex.getMessage());
-        }
-    }
-
-    private void restoreMode() {
-        if (ec == null) return;
-        ec.write(Ec.ADDR_FAN_MODE, savedMode);
-        boosted = (ec.read(Ec.ADDR_FAN_MODE) & Ec.BIT_BOOST) != 0;
-    }
-
+    /** 自动温控：勾选状态和阈值来自界面控件，判断交给控制器。 */
     private void autoLogic(int cT, int gT) {
         if (chkAuto == null || !chkAuto.isSelected()) return;
-        if (cT < 0 || gT < 0) return;
-        int hot = Math.max(cT, gT);
-        int on = spOn.getValue();
-        int off = spOff.getValue();
-        if (!boosted && hot >= on) {
-            setBoost(true, "自动");
-        } else if (boosted && hot <= off) {
-            setBoost(false, "自动");
-        }
+        if (boost == null) return;
+        boost.autoLogic(cT, gT, spOn.getValue(), spOff.getValue());
     }
 
     // ==================== 主题 ====================

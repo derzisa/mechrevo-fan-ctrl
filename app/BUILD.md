@@ -9,6 +9,7 @@ app/
 ├── src/FanGlyph.java        风扇图形（窗口/托盘/ico 共用一份画法）
 ├── src/Glass.java           玻璃质感组件库（卡片材质、发光文字、走势曲线）
 ├── src/Theme.java           配色（不可变对象，显式传给各组件）
+├── src/BoostController.java  强冷业务（开关/看门狗补回/自动温控/模式恢复）
 ├── src/FanControl.java      界面与全部业务逻辑（强冷开关、看门狗、托盘菜单、主题）
 ├── packaging/               jpackage 用的 manifest（PerMonitorV2 DPI + UTF-8 代码页）
 │                            以及生成的 MechrevoFanControl.ico
