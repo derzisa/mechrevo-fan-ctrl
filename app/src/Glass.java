@@ -150,6 +150,7 @@ public final class Glass {
         private final double[] xs = new double[512];
         private final double[] ys = new double[512];
         private int frame = 0;
+        private int cnt = 0;            // 可见点数
 
         public Sparkline(int cap) {
             buf = new float[cap];
@@ -212,23 +213,40 @@ public final class Glass {
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) { g2.dispose(); return; }
 
-            // 基线
+            // 极淡的横向网格（25% / 50% / 75%），给图表一个纵向刻度的暗示
             g2.setStroke(new BasicStroke(1f));
-            g2.setColor(dark ? new Color(255, 255, 255, 14) : new Color(0xE6, 0xEB, 0xF3));
-            g2.draw(new Line2D.Double(0, h - 1.5, w, h - 1.5));
+            g2.setColor(dark ? new Color(255, 255, 255, 12) : new Color(0xE6, 0xEB, 0xF4));
+            for (int i = 1; i <= 3; i++) {
+                double gy = Math.round(h - 6 - (i / 4.0) * (h - 12)) + 0.5;
+                g2.draw(new Line2D.Double(0, gy, w, gy));
+            }
+            // 0% 基线
+            g2.setColor(dark ? new Color(255, 255, 255, 18) : new Color(0xDC, 0xE3, 0xEE));
+            g2.draw(new Line2D.Double(0, Math.round(h - 6) + 0.5, w, Math.round(h - 6) + 0.5));
             int n = collect(g2, w, h);
             if (n >= 1) {
-                Path2D.Double line = smoothPath(n);
-                // 柔光带：沿着曲线的一条粗描边。
-                // 不用「面积填充」——填充出来的区域是带直角的矩形，贴在卡片上像块补丁。
-                if (n >= 2) {
-                    g2.setStroke(new BasicStroke(9f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                    g2.setColor(alpha(accent, dark ? 34 : 26));
-                    g2.draw(line);
+                // 分段描边：越靠左越淡，旧数据淡出而不是齐刷刷切断。
+                // 不能用遮罩渐变做淡出 —— 卡片表面是竖向渐变，横向遮罩颜色对不上会留缝。
+                // 分段之间用平头帽，接口严丝合缝。
+                final int seg = 16;
+                for (int s = 0; s < seg; s++) {
+                    int i0 = (int) Math.floor(n * s / (double) seg);
+                    int i1 = (int) Math.floor(n * (s + 1) / (double) seg);
+                    if (i1 > n - 1) i1 = n - 1;      // 末段不能越界，否则会画出一条指向原点的线
+                    if (i1 <= i0) continue;
+                    Path2D.Double sp = segment(i0, i1);
+                    double xc = (xs[i0] + xs[i1 - 1]) / 2.0;
+                    float a = (float) Math.min(1.0, Math.max(0.0, xc / (w * 0.55)));
+                    if (a <= 0.01f) continue;
+                    // 柔光带：沿着曲线的一条粗描边。
+                    // 不用「面积填充」——填充出来的区域是带直角的矩形，贴在卡片上像块补丁。
+                    g2.setStroke(new BasicStroke(9f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND));
+                    g2.setColor(alpha(accent, (int) (a * (dark ? 34 : 26))));
+                    g2.draw(sp);
+                    g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND));
+                    g2.setColor(alpha(accent, (int) (a * 255)));
+                    g2.draw(sp);
                 }
-                g2.setColor(accent);
-                g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                g2.draw(line);
 
                 // 最新采样点：外圈光晕 + 实心点
                 double hx = xs[n - 1], hy = ys[n - 1];
@@ -259,19 +277,24 @@ public final class Glass {
                 ys[n] = h - 6 - vv * (h - 12);
                 n++;
             }
+            cnt = n;
             return n;
         }
 
-        /** Catmull-Rom 平滑：折线转三次贝塞尔，曲线不再是尖角。 */
-        private Path2D.Double smoothPath(int n) {
+        /**
+         * 取一段子路径（i0..i1），仍是 Catmull-Rom 平滑。
+         * 分段是为了让每一段能单独设 alpha（左端淡出），
+         * 相邻段共用端点 + 平头帽，接口不会开缝。
+         */
+        private Path2D.Double segment(int i0, int i1) {
             Path2D.Double p = new Path2D.Double();
-            p.moveTo(xs[0], ys[0]);
-            for (int i = 0; i < n - 1; i++) {
-                int i0 = Math.max(0, i - 1), i3 = Math.min(n - 1, i + 2);
-                double c1x = xs[i]  + (xs[i + 1] - xs[i0]) / 6.0;
-                double c1y = ys[i]  + (ys[i + 1] - ys[i0]) / 6.0;
-                double c2x = xs[i + 1] - (xs[i3] - xs[i]) / 6.0;
-                double c2y = ys[i + 1] - (ys[i3] - ys[i]) / 6.0;
+            p.moveTo(xs[i0], ys[i0]);
+            for (int i = i0; i < i1; i++) {
+                int a = Math.max(0, i - 1), b = Math.min(cnt - 1, i + 2);
+                double c1x = xs[i]     + (xs[i + 1] - xs[a]) / 6.0;
+                double c1y = ys[i]     + (ys[i + 1] - ys[a]) / 6.0;
+                double c2x = xs[i + 1] - (xs[b] - xs[i]) / 6.0;
+                double c2y = ys[i + 1] - (ys[b] - ys[i]) / 6.0;
                 p.curveTo(c1x, c1y, c2x, c2y, xs[i + 1], ys[i + 1]);
             }
             return p;
