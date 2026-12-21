@@ -67,7 +67,7 @@ public class TestSpark {
             sp.push(v);
             sp.tick();
             int y = headY(render(sp), W - 3, ACCENT);
-            double expect = 3 + (1.0 - v) * (H - 7);
+            double expect = 6 + (1.0 - v) * (H - 12);
             check(y >= 0 && Math.abs(y - expect) < 8,
                     String.format("新采样点直接落在真实高度 push=%.2f y=%d 期望≈%.1f", v, y, expect));
         }
@@ -102,7 +102,7 @@ public class TestSpark {
         int yNew = headY(img, W - 3, ACCENT);
         check(minX >= 0 && Math.abs(minX - xOld) <= 3,
                 String.format("曲线按真实时间左移 最左实心x=%d 期望=%d", minX, xOld));
-        check(yNew >= 0 && Math.abs(yNew - (3 + 0.05 * (H - 7))) < 9,
+        check(yNew >= 0 && Math.abs(yNew - (6 + 0.05 * (H - 12))) < 9,
                 String.format("最新点贴右端 y=%d", yNew));
 
         System.out.println(failures == 0 ? "ALL PASS" : (failures + " FAILURE(S)"));

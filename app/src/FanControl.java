@@ -131,8 +131,8 @@ public class FanControl extends JFrame {
         setTitle("机械革命 · 风扇控制");
         setUndecorated(true);                       // 自绘标题栏
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
-        setSize(660, 874);
-        setMinimumSize(new Dimension(600, 812));
+        setSize(660, 842);
+        setMinimumSize(new Dimension(600, 782));
         // 窗口本体不透明：透明窗会让系统每帧做实时合成，既费性能又压不住背景内容。
         // 玻璃质感由下面各张卡片自己画（渐变 + 高光 + 柔和阴影）。
         setBackground(C_BG);
@@ -358,7 +358,7 @@ public class FanControl extends JFrame {
         // ---- 指标卡 ----
         JPanel cards = new JPanel(new GridLayout(1, 2, 14, 0));
         cards.setOpaque(false);
-        cards.setPreferredSize(new Dimension(0, 220));
+        cards.setPreferredSize(new Dimension(0, 186));
         // 换主题会重建界面，但曲线历史不该被清空
         Glass.Sparkline ns1 = new Glass.Sparkline(60);
         if (cpuSpark != null) ns1.copyHistory(cpuSpark);
@@ -663,7 +663,7 @@ public class FanControl extends JFrame {
             this.accent = accent;
             this.spark = spark;
             setOpaque(false);
-            setPreferredSize(new Dimension(0, 220));
+            setPreferredSize(new Dimension(0, 186));
             add(spark);            // 曲线作为子组件，才能正常参与绘制
             spark.setAccent(accent, darkTheme);
             number = new NumberView(accent);
@@ -705,8 +705,8 @@ public class FanControl extends JFrame {
             int w = getWidth(), h = getHeight();
             // 大数字靠左，右边 104px 让给「温度 / 占用」两行
             number.setBounds(16, 28, Math.max(40, w - 120), 52);
-            // 曲线占卡片下半部分：之前只有 32px 高，被压成一条扁带
-            spark.setBounds(18, 112, Math.max(10, w - 36), Math.max(10, h - 112 - 14));
+            // 曲线区：固定 0~100% 纵轴，贴顶是正常的，不要留一大片空白
+            spark.setBounds(18, 112, Math.max(10, w - 36), 56);
         }
 
         /** 一次动画推进：数字缓动 + 曲线缓动。返回是否还在动。 */

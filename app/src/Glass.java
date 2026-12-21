@@ -237,32 +237,17 @@ public final class Glass {
 
             // 基线
             g2.setStroke(new BasicStroke(1f));
-            g2.setColor(dark ? new Color(255, 255, 255, 22) : new Color(0xD8, 0xE0, 0xEC));
+            g2.setColor(dark ? new Color(255, 255, 255, 14) : new Color(0xE6, 0xEB, 0xF3));
             g2.draw(new Line2D.Double(0, h - 1.5, w, h - 1.5));
-            // 50% 参考线（虚线）
-            g2.setStroke(new BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER,
-                    1f, new float[]{3f, 5f}, 0f));
-            g2.setColor(dark ? new Color(255, 255, 255, 16) : new Color(0xE1, 0xE8, 0xF3));
-            double midY = h - 3 - 0.5 * (h - 7);
-            g2.draw(new Line2D.Double(0, midY, w, midY));
-            g2.setStroke(new BasicStroke(1f));
-
             int n = collect(g2, w, h);
             if (n >= 1) {
                 Path2D.Double line = smoothPath(n);
-                // 面积填充：面积大，关掉抗锯齿能省一半开销（边缘本来就贴着曲线）
+                // 柔光带：沿着曲线的一条粗描边。
+                // 不用「面积填充」——填充出来的区域是带直角的矩形，贴在卡片上像块补丁。
                 if (n >= 2) {
-                    Path2D.Double area = (Path2D.Double) line.clone();
-                    area.lineTo(xs[n - 1], h);
-                    area.lineTo(xs[0], h);
-                    area.closePath();
-                    g2.setPaint(new GradientPaint(0, 0, alpha(accent, dark ? 78 : 52),
-                            0, h, alpha(accent, 0)));
-                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
-                            RenderingHints.VALUE_ANTIALIAS_OFF);
-                    g2.fill(area);
-                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
-                            RenderingHints.VALUE_ANTIALIAS_ON);
+                    g2.setStroke(new BasicStroke(9f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    g2.setColor(alpha(accent, dark ? 34 : 26));
+                    g2.draw(line);
                 }
                 g2.setColor(accent);
                 g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
@@ -294,7 +279,7 @@ public final class Glass {
                 if (x < -1) continue;
                 double vv = Math.max(0, Math.min(1, shown[idx]));
                 xs[n] = x;
-                ys[n] = h - 3 - vv * (h - 7);
+                ys[n] = h - 6 - vv * (h - 12);
                 n++;
             }
             return n;
