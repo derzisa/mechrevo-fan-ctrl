@@ -67,27 +67,15 @@ public final class FanGlyph {
     }
 
     /**
-     * 按当前显示设备的 DPI 创建图像。
+     * 创建带真透明通道的图像。
      *
-     * 关键：Windows 会按图像自带的 DPI 决定它在通知区域里画多大。
-     * new BufferedImage(...) 的 DPI 是默认的 96，在这台 150%（144 DPI）的屏幕上，
-     * 系统会把 24px 的图当成「96 DPI 的小图」再放大成 36px —— 细环被拉断，
-     * 托盘图标看着就是缺了一截。这里用 createCompatibleImage 带上真实 DPI，
-     * 系统就能按 1:1 绘制。
+     * 踩过的坑：曾经改用 GraphicsConfiguration.createCompatibleImage 想带上显示器
+     * 真实 DPI，但它返回的可能是 TYPE_INT_RGB（这台机器上就没有 alpha 通道），
+     * 结果托盘图标被涂成一个不透明的黑方块。
+     * 透明背景必须用 TYPE_INT_ARGB —— 新建出来本来就是全 0（完全透明），不用再清。
      */
     public static BufferedImage compatibleImage(int size) {
-        try {
-            java.awt.GraphicsConfiguration gc = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
-                    .getDefaultScreenDevice().getDefaultConfiguration();
-            BufferedImage img = gc.createCompatibleImage(size, size);
-            Graphics2D g2 = img.createGraphics();
-            g2.setComposite(java.awt.AlphaComposite.Clear);
-            g2.fillRect(0, 0, size, size);
-            g2.dispose();
-            return img;
-        } catch (Throwable t) {
-            return new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
-        }
+        return new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
     }
 
     /**

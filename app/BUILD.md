@@ -71,12 +71,26 @@ jpackage ... --icon packaging/MechrevoFanControl.ico ...
    细圆环会被压断 —— 托盘里看起来就是「缺了一截的弧」。
    开着时 AWT 会用系统实际尺寸做高质量缩放，图形完整。
 
-2. **图像要带显示器的 DPI**
-   `new BufferedImage(...)` 的 DPI 是默认的 96，在这台 150%（144 DPI）的屏幕上，
-   系统会把 24px 的图当成「96 DPI 小图」再放大，细环同样会糊。
-   用 `GraphicsConfiguration.createCompatibleImage` 就能带上真实 DPI。
+2. **图像必须有真正的 alpha 通道**
+   用 `new BufferedImage(size, size, TYPE_INT_ARGB)`。
+   不要用 `GraphicsConfiguration.createCompatibleImage` —— 它可能返回 TYPE_INT_RGB
+   （没有 alpha 通道），图标就会变成一个不透明的黑方块。
 
-托盘图标的像素尺寸按 `getTrayIconSize() × 缩放比` 算（本机 16 × 1.5 = 24）。
+托盘图标的像素尺寸按 `getTrayIconSize() × 缩放比` 算（本机 16 × 1.5 = 24），
+比系统格子大一点，AWT 缩放时是缩小，边缘才不会有锯齿。
+### 关于系统级毛玻璃（Acrylic / Mica）
+
+`Ec` 里已经接好了 Win32 的 `DwmSetWindowAttribute`，理论上可以开启 Windows 11 的系统级 Acrylic / Mica
+背景（`enableSystemBackdrop` + `findWindowByTitle`）。
+
+**但默认是关掉的**，原因有两个：
+
+1. 系统级背景是**实时合成**的 —— 窗口后方每帧都在重新模糊，开着会持续吃 CPU；
+2. 整窗透明会让背景内容透上来，压不住文字，可读性反而变差。
+
+所以玻璃质感改成**画在卡片自己身上**（半透明渐变 + 顶部高光 + 柔和阴影），
+窗口本体保持不透明 —— 观感一样，成本为零。
+
 ## 重新打包（独立 EXE）
 
 ```bash

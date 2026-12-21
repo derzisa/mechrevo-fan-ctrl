@@ -2,8 +2,13 @@ import javax.swing.*;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.event.MouseMotionAdapter;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Rectangle2D;
+import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
@@ -15,124 +20,578 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 
 /**
- * 机械革命 · 风扇控制（极简版）
+ * 机械革命 · 风扇控制
  *
- * 只保留一个功能：强冷开关（圆形按钮）。
- * 监控信息（转速 / 温度 / 占空比 / 模式）照常显示。
- * 可选项：按温度自动开关强冷。
+ * 视觉：Windows 11 液态玻璃风格 —— 自绘标题栏、半透明玻璃卡片、柔和阴影与高光。
+ * 系统级 Acrylic 背景可用时用系统的（真毛玻璃），否则退回自绘的模糊底图。
  *
- * 纯 JDK 标准库（Swing + FFM），零第三方依赖，JDK 22+。
+ * 功能：强冷开关（圆形玻璃按钮）+ 实时监控 + 可选的按温度自动开关强冷。
+ *
+ * 纯 JDK 标准库（Swing + FFM），零第三方依赖，JDK 25+。
  */
 public class FanControl extends JFrame {
 
     // ==================== 配色（深 / 浅两套，可运行时切换） ====================
-    // 这些是「活」的字段：所有自绘部件都在绘制那一刻读取它们，
-    // 所以换主题后只要重绘就整体生效，不需要逐个控件重新设色。
-    static Color C_BG, C_PANEL, C_PANEL2, C_LINE, C_FG, C_DIM, C_SUBTLE, C_HOVER, C_HOT, C_HOT_D, C_OK;
+    // 自绘部件都在绘制那一刻读取它们，换主题后重绘即整体生效。
+    static Color C_BG, C_PANEL, C_LINE, C_FG, C_DIM, C_SUBTLE, C_HOT, C_HOT_D, C_OK, C_SCROLL;
     static boolean darkTheme = true;
 
     static void applyPalette(boolean dark) {
         darkTheme = dark;
         if (dark) {
-            C_BG     = new Color(0x16161B);
-            C_PANEL  = new Color(0x212129);
-            C_PANEL2 = new Color(0x2B2B35);
-            C_LINE   = new Color(0x34343F);
-            C_FG     = new Color(0xECECF1);
-            C_DIM    = new Color(0x90909C);
-            C_SUBTLE = new Color(0x6C6C78);
-            C_HOVER  = new Color(0x2E2E38);
-            C_HOT    = new Color(0xFF6B5E);
-            C_HOT_D  = new Color(0xC0392B);
-            C_OK     = new Color(0x35C08E);
+            C_BG     = new Color(0x0E, 0x0E, 0x12);
+            C_PANEL  = new Color(0x1A, 0x1A, 0x20);
+            C_LINE   = new Color(0x33, 0x33, 0x3D);
+            C_FG     = new Color(0xF2, 0xF2, 0xF6);
+            C_DIM    = new Color(0x9B, 0x9B, 0xA8);
+            C_SUBTLE = new Color(0x6E, 0x6E, 0x7A);
+            C_HOT    = new Color(0xFF, 0x6B, 0x5E);
+            C_HOT_D  = new Color(0xC0, 0x39, 0x2B);
+            C_OK     = new Color(0x35, 0xC0, 0x8E);
+            C_SCROLL = new Color(0x18, 0x18, 0x1E);
         } else {
-            C_BG     = new Color(0xF1F2F6);
-            C_PANEL  = new Color(0xFFFFFF);
-            C_PANEL2 = new Color(0xECEEF3);
-            C_LINE   = new Color(0xDCE0E8);
-            C_FG     = new Color(0x1B1D23);
-            C_DIM    = new Color(0x656973);
-            C_SUBTLE = new Color(0x8B8F9A);
-            C_HOVER  = new Color(0xE6E9EF);
-            C_HOT    = new Color(0xE8503F);
-            C_HOT_D  = new Color(0xC0392B);
-            C_OK     = new Color(0x1B9E72);
+            C_BG     = new Color(0xF7, 0xF8, 0xFB);
+            C_PANEL  = new Color(0xFF, 0xFF, 0xFF);
+            C_LINE   = new Color(0xDC, 0xE0, 0xE8);
+            C_FG     = new Color(0x1B, 0x1D, 0x23);
+            C_DIM    = new Color(0x66, 0x6A, 0x74);
+            C_SUBTLE = new Color(0x8B, 0x8F, 0x9A);
+            C_HOT    = new Color(0xE8, 0x50, 0x3F);
+            C_HOT_D  = new Color(0xC0, 0x39, 0x2B);
+            C_OK     = new Color(0x1B, 0x9E, 0x72);
+            C_SCROLL = new Color(0xEE, 0xF0, 0xF4);
         }
     }
 
     static final String UI = "Microsoft YaHei UI";
-    static final Font F_TITLE = new Font(UI, Font.BOLD, 16);
+    static final Font F_TITLE = new Font(UI, Font.BOLD, 15);
     static final Font F_BODY  = new Font(UI, Font.PLAIN, 13);
     static final Font F_SMALL = new Font(UI, Font.PLAIN, 12);
     static final Font F_BOLD  = new Font(UI, Font.BOLD, 13);
-    static final Font F_NUM   = new Font("Consolas", Font.BOLD, 26);
-    static final Font F_DUTY  = new Font("Consolas", Font.BOLD, 34);   // 转速比：最大
-    static final Font F_RPM   = new Font("Consolas", Font.BOLD, 21);   // 转速：次之
-    static final Font F_TEMP  = new Font("Consolas", Font.BOLD, 17);   // 温度：再次
-    static final Font F_MONO  = new Font("Consolas", Font.PLAIN, 12);
+    static final Font F_BIG   = new Font("Consolas", Font.BOLD, 36);
+    static final Font F_MED   = new Font("Consolas", Font.BOLD, 20);
+    static final Font F_MINI  = new Font("Consolas", Font.PLAIN, 13);
 
     // ==================== 状态 ====================
     private Ec ec;
-    private boolean boosted = false;   // EC 当前是否处于强冷
-    private boolean boostWanted = false; // 用户意图：想要强冷开着（用于被官方改回后自动重开）
-    private int savedMode = 0x00;      // 开强冷前的 0x751 值，用于关闭时恢复
+    private boolean boosted = false;      // EC 当前是否处于强冷
+    private boolean boostWanted = false;  // 用户意图：想要强冷开着
+    private int savedMode = 0x00;         // 开强冷前的 0x751 值
     private long lastReassertAt = 0;
     private int reassertCount = 0;
     private boolean busy = false;
-
-    private JLabel lblConn, lblMode;
-    private JLabel cpuRpm, cpuTemp, cpuDuty;
-    private JLabel gpuRpm, gpuTemp, gpuDuty;
-    private RoundToggle toggle;
-    private JLabel lblBoostState;
-    private JCheckBox chkAuto;
-    private JCheckBox chkKeep;
-    private JSpinner spOn, spOff;
-    private JLabel lblHot;
-    private LogPane logPane;
-    private Timer timer;
-    private ThemeToggle themeBtn;
+    private int cpuUsage = -1;
+    private int gpuUsage = -1;
     private String connState = "连接中…";
-    private TrayIcon trayIcon;
-    private JWindow trayGlass;      // 全屏透明玻璃窗，负责"点外部关闭"
-    private TrayPopup trayPopup;
-    private java.awt.Point trayPressPoint;   // 右键按下时的指针位置（用于识别拖拽）
-    private long trayPressAt = 0;            // 右键按下时刻
-    private boolean trayDismissedByPress = false; // 本次按压已用于关闭菜单，松开时不要重弹
-    private javax.swing.Timer menuWatch;       // 菜单打开期间轮询鼠标键状态（兜底关闭）
-
-    private PrintWriter logFile;
+    private GpuPoller gpuPoller;
 
     // ==================== 组件 ====================
+    private JLabel lblConn, lblMode, lblBoostState, lblHot;
+    private MetricCard cpuCard, gpuCard;
+    private RoundToggle toggle;
+    private JCheckBox chkAuto, chkKeep;
+    private JSpinner spOn, spOff;
+    private LogPane logPane;
+    private JPanel logCard;
+    private boolean logOpen = true;
+    private Timer timer;
+    private ThemeToggle themeBtn;
+    private BufferedImage fallbackBackdrop;
 
-    /** 圆角面板 */
-    static class RoundedPanel extends JPanel {
-        private final Color fill;
-        private final int radius;
-        RoundedPanel(Color fill, int radius) {
-            this.fill = fill;
-            this.radius = radius;
-            setOpaque(false);
+    private TrayIcon trayIcon;
+    private JWindow trayGlass;
+    private TrayPopup trayPopup;
+    private java.awt.Point trayPressPoint;
+    private long trayPressAt = 0;
+    private boolean trayDismissedByPress = false;
+    private Timer menuWatch;
+
+    // ==================== 构造 ====================
+    public FanControl() {
+        applyPalette(true);
+        loadTheme();
+        setTitle("机械革命 · 风扇控制");
+        setUndecorated(true);                       // 自绘标题栏
+        setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
+        setSize(660, 862);
+        setMinimumSize(new Dimension(600, 800));
+        // 窗口本体不透明：透明窗会让系统每帧做实时合成，既费性能又压不住背景内容。
+        // 玻璃质感由下面各张卡片自己画（渐变 + 高光 + 柔和阴影）。
+        setBackground(C_BG);
+        getRootPane().setOpaque(true);
+        getContentPane().setBackground(C_BG);
+                setIconImages(java.util.Arrays.asList(
+                FanGlyph.fan(16, new Color(0xFF6B5E), false),
+                FanGlyph.fan(24, new Color(0xFF6B5E), false),
+                FanGlyph.fan(32, new Color(0xFF6B5E), true),
+                FanGlyph.fan(48, new Color(0xFF6B5E), true)));
+
+        buildContent();
+        // 圆角窗口（未装饰窗口可用 setShape 裁剪）
+        addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override public void componentResized(java.awt.event.ComponentEvent e) {
+                setShape(new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), 24, 24));
+            }
+        });
+
+        addWindowListener(new WindowAdapter() {
+            @Override public void windowClosing(WindowEvent e) { hideToTray(); }
+        });
+
+        setupTray();
+        openLogFile();
+        connect();
+        startRefresh();
+        gpuPoller = new GpuPoller();
+        gpuPoller.start();
+    }
+
+    /** 构建/重建整个界面。切主题时整体重来一遍，保证配色一致。 */
+    private void buildContent() {
+        boolean autoOn = chkAuto != null && chkAuto.isSelected();
+        boolean keepOn = chkKeep != null && chkKeep.isSelected();
+        int onVal  = spOn  != null ? (Integer) spOn.getValue()  : 75;
+        int offVal = spOff != null ? (Integer) spOff.getValue() : 60;
+
+        JPanel root = new JPanel(new BorderLayout()) {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(C_BG);
+                g2.fillRect(0, 0, getWidth(), getHeight());
+                // 顶部一道极淡的高光，模拟光从上方来
+                g2.setPaint(new GradientPaint(0, 0, new Color(255, 255, 255, darkTheme ? 10 : 40),
+                        0, 120, new Color(255, 255, 255, 0)));
+                g2.fillRect(0, 0, getWidth(), 120);
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
+        root.setOpaque(false);
+        root.setLayout(new BorderLayout());
+        root.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
+
+        JPanel inner = new JPanel(new BorderLayout());
+        inner.setOpaque(false);
+        inner.setBorder(BorderFactory.createEmptyBorder(16, 20, 18, 20));
+        inner.add(buildTitleBar(), BorderLayout.NORTH);
+        inner.add(buildBody(), BorderLayout.CENTER);
+        root.add(inner, BorderLayout.CENTER);
+
+        setContentPane(root);
+        revalidate();
+        repaint();
+
+        if (chkAuto != null) chkAuto.setSelected(autoOn);
+        if (chkKeep != null) chkKeep.setSelected(keepOn);
+        if (spOn  != null) spOn.setValue(onVal);
+        if (spOff != null) spOff.setValue(offVal);
+        if (toggle != null) toggle.setOn(boosted);
+        updateBoostStateLabel();
+    }
+
+    // ==================== 标题栏 ====================
+    private JPanel buildTitleBar() {
+        JPanel bar = new JPanel(new BorderLayout());
+        bar.setOpaque(false);
+        bar.setBorder(BorderFactory.createEmptyBorder(16, 20, 10, 14));
+
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 9, 0));
+        left.setOpaque(false);
+        JLabel icon = new JLabel();
+        icon.setIcon(new ImageIcon(FanGlyph.fan(18, C_HOT, false)));
+        left.add(icon);
+        JLabel title = new JLabel("风扇控制");
+        title.setFont(F_TITLE);
+        title.setForeground(C_FG);
+        left.add(title);
+        bar.add(left, BorderLayout.WEST);
+
+        JPanel center = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
+        center.setOpaque(false);
+        lblConn = new JLabel(connState);
+        lblConn.setFont(F_SMALL);
+        lblConn.setForeground(connState.startsWith("已连接") ? C_OK : C_DIM);
+        center.add(lblConn);
+        bar.add(center, BorderLayout.CENTER);
+
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
+        right.setOpaque(false);
+        themeBtn = new ThemeToggle();
+        themeBtn.addActionListener(e -> toggleTheme());
+        right.add(themeBtn);
+        right.add(windowButton("min", this::hideToTray));
+        right.add(windowButton("close", this::hideToTray));
+        bar.add(right, BorderLayout.EAST);
+
+        enableDrag(bar);
+        return bar;
+    }
+
+    /**
+     * 自绘的窗口小按钮（最小化 / 关闭）。
+     * 图形直接画，不用字符 —— 字体缺字形会显示成方框。
+     */
+    private JButton windowButton(String kind, Runnable action) {
+        JButton b = new JButton() {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                if (getModel().isPressed() || getModel().isRollover()) {
+                    g2.setColor(new Color(255, 255, 255, 26));
+                    g2.fill(new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), 9, 9));
+                }
+                g2.setColor(getModel().isRollover() ? C_FG : C_DIM);
+                g2.setStroke(new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                int cx = getWidth() / 2, cy = getHeight() / 2, s = 5;
+                if ("min".equals(kind)) {
+                    g2.draw(new java.awt.geom.Line2D.Double(cx - s, cy, cx + s, cy));
+                } else {
+                    g2.draw(new java.awt.geom.Line2D.Double(cx - s, cy - s, cx + s, cy + s));
+                    g2.draw(new java.awt.geom.Line2D.Double(cx - s, cy + s, cx + s, cy - s));
+                }
+                g2.dispose();
+            }
+        };
+        b.setPreferredSize(new Dimension(30, 26));
+        b.setContentAreaFilled(false);
+        b.setBorderPainted(false);
+        b.setFocusPainted(false);
+        b.setOpaque(false);
+        b.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        b.setFont(new Font(UI, Font.PLAIN, 13));
+        b.addActionListener(e -> action.run());
+        return b;
+    }
+
+    /** 按住标题栏拖动窗口。 */
+    private void enableDrag(Component c) {
+        final java.awt.Point[] anchor = {null};
+        c.addMouseListener(new MouseAdapter() {
+            @Override public void mousePressed(MouseEvent e) {
+                java.awt.Point p = e.getLocationOnScreen();
+                anchor[0] = new java.awt.Point(p.x - getX(), p.y - getY());
+            }
+            @Override public void mouseReleased(MouseEvent e) { anchor[0] = null; }
+        });
+        c.addMouseMotionListener(new MouseMotionAdapter() {
+            @Override public void mouseDragged(MouseEvent e) {
+                if (anchor[0] == null) return;
+                java.awt.Point p = e.getLocationOnScreen();
+                setLocation(p.x - anchor[0].x, p.y - anchor[0].y);
+            }
+        });
+    }
+
+    // ==================== 主体 ====================
+    private JPanel buildBody() {
+        // 用 GridBagLayout 而不是 BoxLayout：
+        // BoxLayout 的 X 轴规则在子组件 maxWidth 都为 MAX_VALUE 时会退回用首选宽度，
+        // 结果卡片被压成窄条、模式条铺不满。
+        JPanel body = new JPanel(new GridBagLayout());
+        body.setOpaque(false);
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.anchor = GridBagConstraints.NORTH;
+        gbc.weightx = 1;
+        gbc.weighty = 0;
+
+        // ---- 指标卡 ----
+        JPanel cards = new JPanel(new GridLayout(1, 2, 14, 0));
+        cards.setOpaque(false);
+        cards.setPreferredSize(new Dimension(0, 182));
+        cpuCard = new MetricCard("CPU 风扇");
+        gpuCard = new MetricCard("GPU 风扇");
+        cards.add(cpuCard);
+        cards.add(gpuCard);
+        gbc.gridx = 0; gbc.gridy = 0;
+        body.add(cards, gbc);
+
+        // ---- 模式条 ----
+        JPanel modeRow = new JPanel(new BorderLayout()) {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Glass.paintCard(g2, new Rectangle2D.Double(0, 0, getWidth(), getHeight()), 14);
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
+        modeRow.setOpaque(false);
+        modeRow.setBorder(BorderFactory.createEmptyBorder(11, 16, 11, 16));
+        modeRow.setPreferredSize(new Dimension(0, 44));
+        JLabel ml = new JLabel("当前 EC 模式");
+        ml.setFont(F_SMALL);
+        ml.setForeground(C_DIM);
+        lblMode = new JLabel("—");
+        lblMode.setFont(F_BOLD);
+        lblMode.setForeground(C_FG);
+        lblMode.setHorizontalAlignment(SwingConstants.RIGHT);
+        modeRow.add(ml, BorderLayout.WEST);
+        modeRow.add(lblMode, BorderLayout.EAST);
+        gbc.gridx = 0; gbc.gridy = 1; gbc.insets = new Insets(10, 0, 0, 0);
+        body.add(modeRow, gbc);
+
+        // ---- 强冷按钮 ----
+        toggle = new RoundToggle();
+        toggle.addActionListener(e -> onToggleBoost());
+        JPanel btnWrap = new JPanel(new GridBagLayout());
+        btnWrap.setOpaque(false);
+        btnWrap.add(toggle);
+        gbc.gridx = 0; gbc.gridy = 2; gbc.insets = new Insets(12, 0, 0, 0);
+        body.add(btnWrap, gbc);
+
+        lblBoostState = new JLabel(" ", SwingConstants.CENTER);
+        lblBoostState.setFont(F_SMALL);
+        lblBoostState.setForeground(C_DIM);
+        gbc.gridx = 0; gbc.gridy = 3; gbc.insets = new Insets(4, 0, 0, 0);
+        body.add(lblBoostState, gbc);
+
+        // ---- 自动温控 ----
+        JPanel auto = new JPanel() {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Glass.paintCard(g2, new Rectangle2D.Double(0, 0, getWidth(), getHeight()), 16);
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
+        auto.setOpaque(false);
+        auto.setLayout(new BoxLayout(auto, BoxLayout.Y_AXIS));
+        auto.setBorder(BorderFactory.createEmptyBorder(13, 16, 13, 16));
+        auto.setPreferredSize(new Dimension(0, 104));
+
+        JPanel row1 = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
+        row1.setOpaque(false);
+        chkAuto = new JCheckBox("自动温控");
+        styleCheck(chkAuto, true);
+        row1.add(chkAuto);
+        row1.add(miniLabel("≥"));
+        spOn = spinner(75);
+        row1.add(spOn);
+        row1.add(miniLabel("\u00B0C 开启"));
+        row1.add(miniLabel("≤"));
+        spOff = spinner(60);
+        row1.add(spOff);
+        row1.add(miniLabel("\u00B0C 关闭"));
+        auto.add(row1);
+
+        lblHot = new JLabel("取 CPU / GPU 较高温度 · 当前最高 — °C", SwingConstants.CENTER);
+        lblHot.setFont(F_SMALL);
+        lblHot.setForeground(C_DIM);
+        lblHot.setAlignmentX(Component.CENTER_ALIGNMENT);
+        lblHot.setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
+        auto.add(lblHot);
+
+        chkKeep = new JCheckBox("强冷被官方改回时自动重开");
+        styleCheck(chkKeep, false);
+        chkKeep.setSelected(true);
+        chkKeep.setAlignmentX(Component.CENTER_ALIGNMENT);
+        chkKeep.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
+        auto.add(chkKeep);
+        gbc.gridx = 0; gbc.gridy = 4; gbc.insets = new Insets(12, 0, 0, 0);
+        body.add(auto, gbc);
+
+        // ---- 日志（可折叠）----
+        JPanel logHead = new JPanel(new BorderLayout());
+        logHead.setOpaque(false);
+        logHead.setBorder(BorderFactory.createEmptyBorder(0, 4, 6, 4));
+        JLabel logTitle = new JLabel("运行日志");
+        logTitle.setFont(F_SMALL);
+        logTitle.setForeground(C_DIM);
+        logHead.add(logTitle, BorderLayout.WEST);
+        final JLabel arrow = new JLabel(logOpen ? "收起" : "展开");
+        arrow.setFont(F_SMALL);
+        arrow.setForeground(C_SUBTLE);
+        logHead.add(arrow, BorderLayout.EAST);
+        logHead.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        logHead.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) {
+                logOpen = !logOpen;
+                if (logCard != null) { logCard.setVisible(logOpen); revalidate(); repaint(); }
+                arrow.setText(logOpen ? "收起" : "展开");
+            }
+        });
+        gbc.gridx = 0; gbc.gridy = 5; gbc.insets = new Insets(14, 0, 6, 0);
+        body.add(logHead, gbc);
+
+        logCard = new JPanel(new BorderLayout()) {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                // 日志区用实底：半透明会把屏幕上的旧像素透出来（窗口覆盖旧窗口时会看到重影）
+                g2.setColor(C_PANEL);
+                g2.fill(new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), 16, 16));
+                g2.setColor(C_LINE);
+                g2.setStroke(new BasicStroke(1f));
+                g2.draw(new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), 16, 16));
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
+        logCard.setOpaque(false);
+        logCard.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+        logCard.setPreferredSize(new Dimension(0, 150));
+        if (logPane == null) {
+            logPane = new LogPane();
+            logPane.setEditable(false);
         }
+        logPane.setBackground(C_PANEL);
+        logPane.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 4));
+        logPane.setPreferredSize(new Dimension(0, 120));
+        JScrollPane sp = new JScrollPane(logPane);
+        sp.setBorder(BorderFactory.createEmptyBorder());
+        sp.setOpaque(false);
+        sp.getViewport().setOpaque(false);
+        sp.getVerticalScrollBar().setOpaque(false);
+        sp.getVerticalScrollBar().setPreferredSize(new Dimension(6, 0));
+        logCard.add(sp, BorderLayout.CENTER);
+        logCard.setVisible(logOpen);
+        gbc.gridx = 0; gbc.gridy = 6; gbc.weighty = 1; gbc.insets = new Insets(0, 0, 0, 0);
+        body.add(logCard, gbc);
+
+        return body;
+    }
+
+    private void styleCheck(JCheckBox c, boolean bold) {
+        c.setFont(bold ? F_BOLD : F_SMALL);
+        c.setForeground(bold ? C_FG : C_DIM);
+        c.setOpaque(false);
+        c.setFocusPainted(false);
+        c.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        c.setBackground(new Color(0, 0, 0, 0));
+    }
+
+    private JLabel miniLabel(String s) {
+        JLabel l = new JLabel(s);
+        l.setFont(F_SMALL);
+        l.setForeground(C_DIM);
+        return l;
+    }
+
+    private JSpinner spinner(int v) {
+        JSpinner sp = new JSpinner(new SpinnerNumberModel(v, 30, 95, 5));
+        sp.setFont(F_BODY);
+        sp.setPreferredSize(new Dimension(56, 26));
+        JComponent ed = sp.getEditor();
+        if (ed instanceof JSpinner.DefaultEditor) {
+            JTextField tf = ((JSpinner.DefaultEditor) ed).getTextField();
+            tf.setFont(F_BOLD);
+            tf.setForeground(C_FG);
+            tf.setBackground(new Color(255, 255, 255, 22));
+            tf.setCaretColor(C_FG);
+            tf.setHorizontalAlignment(JTextField.CENTER);
+        }
+        sp.setBackground(new Color(255, 255, 255, 16));
+        sp.setOpaque(false);
+        return sp;
+    }
+
+    // ==================== 指标卡 ====================
+    class MetricCard extends JPanel {
+        private final JLabel big, rpm, temp, load;
+
+        MetricCard(String title) {
+            setOpaque(false);
+            setLayout(new GridBagLayout());
+            setBorder(BorderFactory.createEmptyBorder(15, 18, 15, 18));
+            GridBagConstraints c = new GridBagConstraints();
+            c.fill = GridBagConstraints.HORIZONTAL;
+            c.anchor = GridBagConstraints.WEST;
+            c.weightx = 1;
+
+            JLabel t = new JLabel(title);
+            t.setFont(F_SMALL);
+            t.setForeground(C_DIM);
+            c.gridx = 0; c.gridy = 0; c.gridwidth = 2;
+            add(t, c);
+
+            big = new JLabel("— %");
+            big.setFont(F_BIG);
+            big.setForeground(C_FG);
+            c.gridx = 0; c.gridy = 1; c.gridwidth = 2; c.insets = new Insets(4, 0, 0, 0);
+            add(big, c);
+
+            rpm = new JLabel("— RPM");
+            rpm.setFont(F_MED);
+            rpm.setForeground(C_DIM);
+            c.gridx = 0; c.gridy = 2; c.gridwidth = 2; c.insets = new Insets(0, 0, 10, 0);
+            add(rpm, c);
+
+            temp = new JLabel("—");
+            load = new JLabel("—");
+            addMetricRow(c, 3, "温度", temp);
+            addMetricRow(c, 4, "占用", load);
+        }
+
+        /** 一行小指标：左边中文名（YaHei），右边数字（Consolas）。 */
+        private void addMetricRow(GridBagConstraints c, int row, String name, JLabel value) {
+            GridBagConstraints c1 = new GridBagConstraints();
+            c1.anchor = GridBagConstraints.WEST;
+            c1.insets = new Insets(2, 0, 2, 0);
+            JLabel n = new JLabel(name);
+            n.setFont(F_SMALL);
+            n.setForeground(C_SUBTLE);
+            c1.gridx = 0; c1.gridy = row; c1.weightx = 0;
+            add(n, c1);
+            value.setFont(F_MINI);
+            value.setForeground(C_DIM);
+            c1.gridx = 1; c1.gridy = row; c1.weightx = 1; c1.insets = new Insets(2, 12, 2, 0);
+            add(value, c1);
+        }
+
         @Override protected void paintComponent(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setColor(fill);
-            g2.fillRoundRect(0, 0, getWidth(), getHeight(), radius, radius);
-            g2.setColor(C_LINE);
-            g2.setStroke(new BasicStroke(1f));
-            g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, radius, radius);
+            Glass.paintCard(g2, new Rectangle2D.Double(0, 0, getWidth(), getHeight()), 18);
             g2.dispose();
             super.paintComponent(g);
         }
     }
 
-    /** 风扇图标（画法见 FanGlyph：窗口图标 / 托盘图标 / .ico 共用一份）。 */
-    static java.awt.Image fanIcon(int size, Color color) {
-        return FanGlyph.fan(size, color, size >= 24);
+    // ==================== 主题按钮 ====================
+    class ThemeToggle extends JButton {
+        private boolean hover = false;
+        ThemeToggle() {
+            setPreferredSize(new Dimension(30, 26));
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setOpaque(false);
+            setCursor(new Cursor(Cursor.HAND_CURSOR));
+            setToolTipText("切换深色 / 浅色主题");
+            addMouseListener(new MouseAdapter() {
+                @Override public void mouseEntered(MouseEvent e) { hover = true;  repaint(); }
+                @Override public void mouseExited (MouseEvent e) { hover = false; repaint(); }
+            });
+        }
+        @Override protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int s = 15, x = (getWidth() - s) / 2, y = (getHeight() - s) / 2;
+            if (darkTheme) {
+                java.awt.geom.Area a = new java.awt.geom.Area(new Ellipse2D.Double(x, y, s, s));
+                a.subtract(new java.awt.geom.Area(new Ellipse2D.Double(x + s * 0.45, y - s * 0.2, s * 0.9, s * 0.9)));
+                g2.setColor(hover ? C_FG : C_DIM);
+                g2.fill(a);
+            } else {
+                g2.setColor(hover ? new Color(0xF2, 0xA9, 0x3B) : new Color(0xE8, 0xA3, 0x3D));
+                g2.fill(new Ellipse2D.Double(x + 3.5, y + 3.5, s - 7, s - 7));
+                g2.setStroke(new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                for (int i = 0; i < 8; i++) {
+                    double a2 = Math.toRadians(i * 45.0);
+                    double r1 = s * 0.44, r2 = s * 0.62;
+                    g2.draw(new java.awt.geom.Line2D.Double(
+                            x + s / 2.0 + r1 * Math.cos(a2), y + s / 2.0 + r1 * Math.sin(a2),
+                            x + s / 2.0 + r2 * Math.cos(a2), y + s / 2.0 + r2 * Math.sin(a2)));
+                }
+            }
+            g2.dispose();
+        }
     }
 
-    /** 圆形强冷开关按钮 */
+    // ==================== 强冷开关 ====================
     class RoundToggle extends JButton {
         private boolean on = false;
         private boolean hover = false;
@@ -145,7 +604,8 @@ public class FanControl extends JFrame {
             setBorderPainted(false);
             setOpaque(false);
             setCursor(new Cursor(Cursor.HAND_CURSOR));
-            setPreferredSize(new Dimension(156, 156));
+            setPreferredSize(new Dimension(158, 158));
+            setMaximumSize(new Dimension(158, 158));
             addMouseListener(new MouseAdapter() {
                 @Override public void mouseEntered(MouseEvent e) { hover = true;  repaint(); }
                 @Override public void mouseExited (MouseEvent e) { hover = false; repaint(); }
@@ -156,71 +616,64 @@ public class FanControl extends JFrame {
 
         void setOn(boolean v) { this.on = v; repaint(); }
 
+        // 只画自己，不走 LAF 的按钮绘制（否则悬停时会留下一个方框残影）
+        @Override public void paint(Graphics g) { paintComponent(g); }
+
         @Override protected void paintComponent(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int w = getWidth(), h = getHeight();
-            int size = Math.min(w, h) - 8;
-            int x = (w - size) / 2, y = (h - size) / 2;
-            int cx = w / 2, cy = h / 2;
+            int size = Math.min(w, h) - 10;
+            double cx = w / 2.0, cy = h / 2.0;
+            double r = size / 2.0;
 
             if (on) {
-                // 外圈光晕
-                int glow = size + 22;
-                int gx = (w - glow) / 2, gy = (h - glow) / 2;
-                Paint glowPaint = new RadialGradientPaint(cx, cy, glow / 2f,
-                        new float[]{0.55f, 1f},
-                        new Color[]{new Color(255, 107, 94, 70), new Color(255, 107, 94, 0)});
-                g2.setPaint(glowPaint);
-                g2.fillOval(gx, gy, glow, glow);
-
-                Paint body = new RadialGradientPaint(cx - size * 0.22f, cy - size * 0.25f, size * 0.85f,
-                        new float[]{0f, 1f},
-                        new Color[]{new Color(0xFF8A78), C_HOT_D});
+                Glass.paintDisc(g2, cx, cy, r, C_HOT, true);
+                Paint body = new java.awt.RadialGradientPaint(
+                        (float) (cx - r * 0.25), (float) (cy - r * 0.3), (float) (r * 1.5),
+                        new float[]{0f, 1f}, new Color[]{new Color(0xFF, 0x8A, 0x78), C_HOT_D});
                 g2.setPaint(body);
-                g2.fillOval(x, y, size, size);
+                g2.fill(new Ellipse2D.Double(cx - r, cy - r, r * 2, r * 2));
             } else {
-                Color fill = pressed ? C_PANEL2 : (hover ? C_HOVER : C_PANEL);
-                g2.setColor(fill);
-                g2.fillOval(x, y, size, size);
-                g2.setColor(C_LINE);
-                g2.setStroke(new BasicStroke(1.4f));
-                g2.drawOval(x + 1, y + 1, size - 2, size - 2);
+                Glass.paintDisc(g2, cx, cy, r, new Color(255, 255, 255), false);
+                if (pressed || hover) {
+                    g2.setColor(new Color(255, 255, 255, pressed ? 26 : 16));
+                    g2.fill(new Ellipse2D.Double(cx - r, cy - r, r * 2, r * 2));
+                }
             }
 
-            // 顶部小风扇图标
-            int iconSize = 50;
-            g2.drawImage(fanIcon(iconSize, on ? new Color(0xFFE9E4) : new Color(0xB4B4C0)),
-                    cx - iconSize / 2, cy - 52, null);
+            // 风扇图形
+            int iconSize = 52;
+            g2.drawImage(FanGlyph.fan(iconSize, on ? new Color(0xFF, 0xF0, 0xEC) : C_FG, false),
+                    (int) (cx - iconSize / 2), (int) (cy - iconSize / 2 - 16), null);
 
-            // 文案
-            g2.setFont(new Font(UI, Font.BOLD, 23));
+            g2.setFont(new Font(UI, Font.BOLD, 22));
             g2.setColor(on ? Color.WHITE : C_FG);
-            String big = "强冷";
             FontMetrics fm = g2.getFontMetrics();
-            g2.drawString(big, cx - fm.stringWidth(big) / 2, cy + 8);
+            g2.drawString("强冷", (int) (cx - fm.stringWidth("强冷") / 2f), (int) (cy + 22));
 
             g2.setFont(new Font(UI, Font.PLAIN, 12));
-            g2.setColor(on ? new Color(0xFFE3DE) : C_DIM);
-            String sub = on ? "运行中 · 点击关闭" : "已关闭 · 点击开启";
+            g2.setColor(on ? new Color(255, 255, 255, 220) : C_DIM);
+            String tip = on ? "运行中 · 点击关闭" : "点击开启";
             fm = g2.getFontMetrics();
-            g2.drawString(sub, cx - fm.stringWidth(sub) / 2, cy + 28);
+            g2.drawString(tip, (int) (cx - fm.stringWidth(tip) / 2f), (int) (cy + 44));
+
             g2.dispose();
         }
     }
 
-    /** 带级别的日志面板，同时写文件 */
+    // ==================== 日志 ====================
     class LogPane extends JTextPane {
         private final DateTimeFormatter TS = DateTimeFormatter.ofPattern("HH:mm:ss");
 
         void append(String level, String msg) {
             Color c;
             switch (level) {
-                case "动作": c = C_OK;      break;
-                case "自动": c = new Color(0x5B9BD5); break;
-                case "警告": c = new Color(0xE0A33E); break;
-                case "错误": c = C_HOT;      break;
-                default:    c = C_DIM;      break;
+                case "动作": c = C_OK;    break;
+                case "自动": c = new Color(0x5B, 0x9B, 0xD5); break;
+                case "警告": c = new Color(0xE0, 0xA3, 0x3E); break;
+                case "错误": c = C_HOT;    break;
+                default:    c = C_DIM;    break;
             }
             String line = LocalDateTime.now().format(TS) + "  [" + level + "] " + msg + "\n";
             javax.swing.text.SimpleAttributeSet as = new javax.swing.text.SimpleAttributeSet();
@@ -238,14 +691,14 @@ public class FanControl extends JFrame {
         private void writeFile(String line) {
             if (logFile == null) return;
             try {
-                // line 自带 HH:mm:ss，这里只补日期，避免出现 "2026-12-22 00:49:24 00:49:24" 这种重复时间戳
+                // line 自带 HH:mm:ss，这里只补日期，避免时间戳重复
                 logFile.print(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd")) + " " + line);
                 logFile.flush();
             } catch (Exception ignored) {}
         }
     }
 
-    /** 自绘托盘菜单：仿 Win11 原生浅色菜单（圆角、悬停高亮、ESC / 点外部关闭）。 */
+    // ==================== 托盘菜单 ====================
     static class TrayPopup extends JWindow {
         private static final Color P_BG    = new Color(0xF7, 0xF7, 0xFA);
         private static final Color P_LINE  = new Color(0xDD, 0xDD, 0xE5);
@@ -293,7 +746,7 @@ public class FanControl extends JFrame {
         private int hit(int y) {
             int yy = 7;
             for (int i = 0; i < labels.size(); i++) {
-                int h = "__SEP__".equals(labels.get(i)) ? 12 : ITEM_H;
+                int h = "__SEP__".equals(labels.get(i)) ? 10 : ITEM_H;
                 if (y >= yy && y < yy + h) return "__SEP__".equals(labels.get(i)) ? -1 : i;
                 yy += h;
             }
@@ -304,15 +757,14 @@ public class FanControl extends JFrame {
             int h = 12;
             for (String s : labels) h += "__SEP__".equals(s) ? 10 : ITEM_H;
             java.awt.Rectangle max = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
-            // 菜单落在指针的左上方（留 10px 间隙），而不是压在指针上。
-            // 托盘图标在屏幕右下角，这样菜单就不会把图标盖住。
+            // 菜单落在指针的左上方（留 10px 间隙），不会压住托盘图标
             int gap = 10;
             int x = p.x - W - gap;
             int y = p.y - h - gap;
             x = Math.max(max.x + 8, Math.min(x, max.x + max.width - W - 8));
             y = Math.max(max.y + 8, Math.min(y, max.y + max.height - h - 8));
             setBounds(x, y, W, h);
-            setShape(new java.awt.geom.RoundRectangle2D.Double(0, 0, W, h, 10, 10));
+            setShape(new java.awt.geom.RoundRectangle2D.Double(0, 0, W, h, 12, 12));
             setVisible(true);
             requestFocusInWindow();
         }
@@ -322,9 +774,9 @@ public class FanControl extends JFrame {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int w = getWidth(), h = getHeight();
             g2.setColor(P_BG);
-            g2.fillRoundRect(0, 0, w - 1, h - 1, 10, 10);
+            g2.fillRoundRect(0, 0, w - 1, h - 1, 12, 12);
             g2.setColor(P_LINE);
-            g2.drawRoundRect(0, 0, w - 1, h - 1, 10, 10);
+            g2.drawRoundRect(0, 0, w - 1, h - 1, 12, 12);
 
             int y = 7;
             for (int i = 0; i < labels.size(); i++) {
@@ -348,439 +800,14 @@ public class FanControl extends JFrame {
         }
     }
 
-    /** 主题切换按钮：深色显示月牙，浅色显示太阳。 */
-    class ThemeToggle extends JButton {
-        private boolean hover = false;
-        ThemeToggle() {
-            setPreferredSize(new Dimension(32, 32));
-            setContentAreaFilled(false);
-            setFocusPainted(false);
-            setBorderPainted(false);
-            setOpaque(false);
-            setCursor(new Cursor(Cursor.HAND_CURSOR));
-            setToolTipText("切换深色 / 浅色主题");
-            addMouseListener(new MouseAdapter() {
-                @Override public void mouseEntered(MouseEvent e) { hover = true;  repaint(); }
-                @Override public void mouseExited (MouseEvent e) { hover = false; repaint(); }
-            });
-        }
-        @Override protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            int s = 18;
-            int x = (getWidth() - s) / 2, y = (getHeight() - s) / 2;
-            if (darkTheme) {
-                java.awt.geom.Area a = new java.awt.geom.Area(
-                        new java.awt.geom.Ellipse2D.Double(x, y, s, s));
-                a.subtract(new java.awt.geom.Area(new java.awt.geom.Ellipse2D.Double(
-                        x + s * 0.45, y - s * 0.20, s * 0.9, s * 0.9)));
-                g2.setColor(hover ? C_FG : C_DIM);
-                g2.fill(a);
-            } else {
-                g2.setColor(hover ? new Color(0xF2A93B) : new Color(0xE8A33D));
-                g2.fill(new java.awt.geom.Ellipse2D.Double(x + 4.5, y + 4.5, s - 9, s - 9));
-                g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                for (int i = 0; i < 8; i++) {
-                    double a2 = Math.toRadians(i * 45.0);
-                    double r1 = s * 0.46, r2 = s * 0.64;
-                    g2.draw(new java.awt.geom.Line2D.Double(
-                            x + s / 2.0 + r1 * Math.cos(a2), y + s / 2.0 + r1 * Math.sin(a2),
-                            x + s / 2.0 + r2 * Math.cos(a2), y + s / 2.0 + r2 * Math.sin(a2)));
-                }
-            }
-            g2.dispose();
-        }
-    }
-
-    // ==================== 构造 ====================
-    public FanControl() {
-        applyPalette(true);
-        loadTheme();
-        setTitle("机械革命 · 风扇控制");
-        setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
-        setSize(620, 850);
-        setMinimumSize(new Dimension(540, 780));
-        setLocationRelativeTo(null);
-        setIconImages(java.util.Arrays.asList(
-                FanGlyph.fan(16, new Color(0xFF6B5E), false),
-                FanGlyph.fan(24, new Color(0xFF6B5E), false),
-                FanGlyph.fan(32, new Color(0xFF6B5E), true),
-                FanGlyph.fan(48, new Color(0xFF6B5E), true)));
-        getContentPane().setBackground(C_BG);
-        buildContent();
-
-        addWindowListener(new WindowAdapter() {
-            @Override public void windowClosing(WindowEvent e) { onCloseRequest(); }
-        });
-
-        setupTray();
-        openLogFile();
-        connect();
-        startRefresh();
-    }
-
-    /**
-     * 构建整个内容区。切主题时整体重建一遍，
-     * 这样所有控件的颜色一定和新主题一致（自绘部件本来就会跟着变）。
-     */
-    private void buildContent() {
-        // 重建前先记住需要延续的状态
-        boolean autoOn = chkAuto != null && chkAuto.isSelected();
-        boolean keepOn = chkKeep != null && chkKeep.isSelected();
-        int onVal  = spOn  != null ? (Integer) spOn.getValue()  : 75;
-        int offVal = spOff != null ? (Integer) spOff.getValue() : 60;
-
-        // 注意：必须在 contentPane 上操作。
-        // 直接 frame.removeAll() 会把根面板整个删掉，窗口就空了。
-        Container cp = getContentPane();
-        cp.removeAll();
-        cp.setLayout(new BorderLayout());
-        cp.add(buildHeader(), BorderLayout.NORTH);
-        cp.add(buildCenter(), BorderLayout.CENTER);
-        cp.add(buildLog(), BorderLayout.SOUTH);
-        cp.revalidate();
-        cp.repaint();
-
-        if (chkAuto != null) chkAuto.setSelected(autoOn);
-        if (chkKeep != null) chkKeep.setSelected(keepOn);
-        if (spOn  != null) spOn.setValue(onVal);
-        if (spOff != null) spOff.setValue(offVal);
-        if (toggle != null) toggle.setOn(boosted);
-        updateBoostStateLabel();
-    }
-
-    private void toggleTheme() {
-        applyPalette(!darkTheme);
-        saveTheme();
-        buildContent();
-        updateTrayIcon();
-    }
-
-    private Path settingsFile() {
-        String base = System.getenv("LOCALAPPDATA");
-        if (base == null) base = System.getProperty("java.io.tmpdir");
-        return Paths.get(base, "MechrevoFanControl", "settings.txt");
-    }
-
-    private void loadTheme() {
-        try {
-            Path f = settingsFile();
-            if (Files.exists(f)) {
-                String s = new String(Files.readAllBytes(f), StandardCharsets.UTF_8).trim();
-                if ("light".equalsIgnoreCase(s)) applyPalette(false);
-            }
-        } catch (IOException ignored) {}
-    }
-
-    private void saveTheme() {
-        try {
-            Path f = settingsFile();
-            Files.createDirectories(f.getParent());
-            Files.write(f, (darkTheme ? "dark" : "light").getBytes(StandardCharsets.UTF_8));
-        } catch (IOException ignored) {}
-    }
-
-    private JPanel buildHeader() {
-        JPanel p = new JPanel(new BorderLayout());
-        p.setBackground(C_BG);
-        p.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, C_LINE),
-                BorderFactory.createEmptyBorder(18, 24, 12, 24)));
-
-        JLabel title = new JLabel("风扇控制");
-        title.setFont(F_TITLE);
-        title.setForeground(C_FG);
-        p.add(title, BorderLayout.WEST);
-
-        // 右侧：主题切换 + 连接状态
-        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        right.setBackground(C_BG);
-        themeBtn = new ThemeToggle();
-        themeBtn.addActionListener(e -> toggleTheme());
-        right.add(themeBtn);
-
-        lblConn = new JLabel(connState);
-        lblConn.setFont(F_SMALL);
-        lblConn.setForeground(connState.startsWith("已连接") ? C_OK : C_DIM);
-        right.add(lblConn);
-        p.add(right, BorderLayout.EAST);
-        return p;
-    }
-
-    private JPanel buildCenter() {
-        JPanel wrap = new JPanel(new BorderLayout());
-        wrap.setBackground(C_BG);
-
-        // ---- 顶部：监控卡片 + 模式条（BorderLayout 保证铺满宽度）----
-        JPanel top = new JPanel(new BorderLayout());
-        top.setOpaque(false);
-        top.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
-
-        JPanel cards = new JPanel(new GridLayout(1, 2, 14, 0));
-        cards.setOpaque(false);
-
-        RoundedPanel cpuCard = fanCard("CPU 风扇");
-        cpuRpm = (JLabel) cpuCard.getClientProperty("rpm");
-        cpuTemp = (JLabel) cpuCard.getClientProperty("temp");
-        cpuDuty = (JLabel) cpuCard.getClientProperty("duty");
-
-        RoundedPanel gpuCard = fanCard("GPU 风扇");
-        gpuRpm = (JLabel) gpuCard.getClientProperty("rpm");
-        gpuTemp = (JLabel) gpuCard.getClientProperty("temp");
-        gpuDuty = (JLabel) gpuCard.getClientProperty("duty");
-
-        cards.add(cpuCard);
-        cards.add(gpuCard);
-        JPanel cardsWrap = new JPanel(new BorderLayout());
-        cardsWrap.setOpaque(false);
-        cardsWrap.setBorder(BorderFactory.createEmptyBorder(4, 24, 12, 24));
-        cardsWrap.add(cards, BorderLayout.CENTER);
-        top.add(cardsWrap, BorderLayout.NORTH);
-
-        JPanel modeRow = new RoundedPanel(C_PANEL, 12);
-        modeRow.setLayout(new BorderLayout());
-        modeRow.setBorder(BorderFactory.createEmptyBorder(10, 14, 10, 14));
-        JLabel ml = new JLabel("当前 EC 模式");
-        ml.setFont(F_SMALL);
-        ml.setForeground(C_DIM);
-        lblMode = new JLabel("—");
-        lblMode.setFont(F_BOLD);
-        lblMode.setForeground(C_FG);
-        lblMode.setHorizontalAlignment(SwingConstants.RIGHT);
-        modeRow.add(ml, BorderLayout.WEST);
-        modeRow.add(lblMode, BorderLayout.EAST);
-        JPanel modeWrap = new JPanel(new BorderLayout());
-        modeWrap.setOpaque(false);
-        modeWrap.setBorder(BorderFactory.createEmptyBorder(0, 24, 16, 24));
-        modeWrap.add(modeRow, BorderLayout.CENTER);
-        top.add(modeWrap, BorderLayout.SOUTH);
-        wrap.add(top, BorderLayout.NORTH);
-
-        // ---- 中间：圆形按钮（垂直居中）----
-        JPanel mid = new JPanel();
-        mid.setOpaque(false);
-        mid.setLayout(new BoxLayout(mid, BoxLayout.Y_AXIS));
-        mid.add(Box.createVerticalGlue());
-
-        toggle = new RoundToggle();
-        toggle.addActionListener(e -> onToggleBoost());
-        JPanel btnWrap = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
-        btnWrap.setOpaque(false);
-        btnWrap.add(toggle);
-        mid.add(btnWrap);
-        mid.add(Box.createVerticalStrut(12));
-
-        lblBoostState = new JLabel(" ", SwingConstants.CENTER);
-        lblBoostState.setFont(F_SMALL);
-        lblBoostState.setForeground(C_DIM);
-        lblBoostState.setAlignmentX(Component.CENTER_ALIGNMENT);
-        mid.add(lblBoostState);
-        mid.add(Box.createVerticalStrut(16));
-        mid.add(Box.createVerticalGlue());
-        wrap.add(mid, BorderLayout.CENTER);
-
-        // ---- 底部：自动温控 ----
-        JPanel auto = new RoundedPanel(C_PANEL, 12);
-        auto.setLayout(new BoxLayout(auto, BoxLayout.Y_AXIS));
-        auto.setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
-
-        JPanel row1 = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 0));
-        row1.setOpaque(false);
-        chkAuto = new JCheckBox("自动温控");
-        chkAuto.setFont(F_BOLD);
-        chkAuto.setForeground(C_FG);
-        chkAuto.setOpaque(false);
-        chkAuto.setFocusPainted(false);
-        chkAuto.setCursor(new Cursor(Cursor.HAND_CURSOR));
-        row1.add(chkAuto);
-        row1.add(miniLabel("≥"));
-        spOn = spinner(75);
-        row1.add(spOn);
-        row1.add(miniLabel("°C 开启"));
-        row1.add(miniLabel("≤"));
-        spOff = spinner(60);
-        row1.add(spOff);
-        row1.add(miniLabel("°C 关闭"));
-        row1.setAlignmentX(Component.CENTER_ALIGNMENT);
-        auto.add(row1);
-
-        lblHot = new JLabel("取 CPU / GPU 较高温度 · 当前最高 — °C", SwingConstants.CENTER);
-        lblHot.setFont(F_SMALL);
-        lblHot.setForeground(C_DIM);
-        lblHot.setAlignmentX(Component.CENTER_ALIGNMENT);
-        lblHot.setBorder(BorderFactory.createEmptyBorder(7, 0, 0, 0));
-        auto.add(lblHot);
-
-        chkKeep = new JCheckBox("强冷被官方改回时自动重开");
-        chkKeep.setFont(F_SMALL);
-        chkKeep.setForeground(C_DIM);
-        chkKeep.setOpaque(false);
-        chkKeep.setFocusPainted(false);
-        chkKeep.setSelected(true);
-        chkKeep.setCursor(new Cursor(Cursor.HAND_CURSOR));
-        chkKeep.setAlignmentX(Component.CENTER_ALIGNMENT);
-        chkKeep.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
-        auto.add(chkKeep);
-
-        JPanel autoWrap = new JPanel(new BorderLayout());
-        autoWrap.setOpaque(false);
-        autoWrap.setBorder(BorderFactory.createEmptyBorder(0, 24, 22, 24));
-        autoWrap.add(auto, BorderLayout.CENTER);
-        wrap.add(autoWrap, BorderLayout.SOUTH);
-
-        return wrap;
-    }
-
-    private JLabel miniLabel(String s) {
-        JLabel l = new JLabel(s);
-        l.setFont(F_SMALL);
-        l.setForeground(C_DIM);
-        return l;
-    }
-
-    private RoundedPanel fanCard(String title) {
-        RoundedPanel card = new RoundedPanel(C_PANEL, 12);
-        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setBorder(BorderFactory.createEmptyBorder(14, 18, 14, 18));
-
-        JLabel t = new JLabel(title);
-        t.setFont(F_SMALL);
-        t.setForeground(C_DIM);
-        t.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        // 第 1 行：转速比（最大最亮）
-        JLabel duty = new JLabel("—");
-        duty.setFont(F_DUTY);
-        duty.setForeground(C_FG);
-        duty.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel dutyUnit = new JLabel("  %");
-        dutyUnit.setFont(F_SMALL);
-        dutyUnit.setForeground(C_DIM);
-
-        // 第 2 行：转速 RPM
-        JLabel rpm = new JLabel("—");
-        rpm.setFont(F_RPM);
-        rpm.setForeground(C_FG);
-        rpm.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel rpmUnit = new JLabel("  RPM");
-        rpmUnit.setFont(F_SMALL);
-        rpmUnit.setForeground(C_DIM);
-
-        // 第 3 行：温度
-        JLabel temp = new JLabel("—");
-        temp.setFont(F_TEMP);
-        temp.setForeground(C_DIM);
-        temp.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel tempUnit = new JLabel("  °C");
-        tempUnit.setFont(F_SMALL);
-        tempUnit.setForeground(C_DIM);
-
-        JPanel dutyRow = row(duty, dutyUnit);
-        JPanel rpmRow = row(rpm, rpmUnit);
-        JPanel tempRow = row(temp, tempUnit);
-
-        card.add(t);
-        card.add(Box.createVerticalStrut(5));
-        card.add(dutyRow);
-        card.add(Box.createVerticalStrut(7));
-        card.add(rpmRow);
-        card.add(Box.createVerticalStrut(4));
-        card.add(tempRow);
-
-        card.putClientProperty("rpm", rpm);
-        card.putClientProperty("temp", temp);
-        card.putClientProperty("duty", duty);
-        return card;
-    }
-
-    /** 数字 + 单位 同一行，基线对齐 */
-    private JPanel row(JLabel value, JLabel unit) {
-        JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        p.setOpaque(false);
-        p.add(value);
-        p.add(unit);
-        return p;
-    }
-
-    private JLabel label(JPanel p, String s) {
-        JLabel l = new JLabel(s);
-        l.setFont(F_SMALL);
-        l.setForeground(C_DIM);
-        return l;
-    }
-
-    private JSpinner spinner(int v) {
-        JSpinner sp = new JSpinner(new SpinnerNumberModel(v, 30, 95, 5));
-        sp.setFont(F_BODY);
-        sp.setPreferredSize(new Dimension(58, 24));
-        JComponent ed = sp.getEditor();
-        JTextField tf = (ed instanceof JSpinner.DefaultEditor)
-                ? ((JSpinner.DefaultEditor) ed).getTextField() : null;
-        if (tf != null) {
-            tf.setFont(F_BOLD);
-            tf.setForeground(C_FG);
-            tf.setBackground(C_PANEL2);
-            tf.setHorizontalAlignment(JTextField.CENTER);
-        }
-        sp.setBackground(C_PANEL2);
-        return sp;
-    }
-
-    private JPanel buildLog() {
-        JPanel p = new JPanel(new BorderLayout(0, 4));
-        p.setBackground(C_BG);
-        p.setBorder(BorderFactory.createEmptyBorder(24, 24, 20, 24));
-
-        JLabel l = new JLabel("运行日志");
-        l.setFont(F_SMALL);
-        l.setForeground(C_DIM);
-        p.add(l, BorderLayout.NORTH);
-
-        if (logPane == null) {
-            logPane = new LogPane();
-            logPane.setEditable(false);
-        }
-        logPane.setBackground(C_PANEL);
-        logPane.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
-
-        JScrollPane sp = new JScrollPane(logPane);
-        sp.setBorder(BorderFactory.createEmptyBorder());
-        sp.getViewport().setBackground(C_PANEL);
-        RoundedPanel logCard = new RoundedPanel(C_PANEL, 12);
-        logCard.setLayout(new BorderLayout());
-        logCard.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
-        logCard.setPreferredSize(new Dimension(0, 150));
-        logCard.add(sp, BorderLayout.CENTER);
-        p.add(logCard, BorderLayout.CENTER);
-        return p;
-    }
-
-    // ==================== 日志文件 ====================
-    private void openLogFile() {
-        try {
-            String base = System.getenv("LOCALAPPDATA");
-            if (base == null) base = System.getProperty("java.io.tmpdir");
-            Path dir = Paths.get(base, "MechrevoFanControl", "logs");
-            Files.createDirectories(dir);
-            Path f = dir.resolve(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd")) + ".log");
-            logFile = new PrintWriter(Files.newBufferedWriter(f, StandardCharsets.UTF_8,
-                    StandardOpenOption.CREATE, StandardOpenOption.APPEND));
-        } catch (IOException e) {
-            logFile = null;
-        }
-    }
-
     // ==================== 托盘 ====================
-
     private void setupTray() {
         if (!SystemTray.isSupported()) return;
         try {
-            java.awt.Image img = FanGlyph.tray(trayIconPixels(), new Color(0xE2E2EA));
-
+            java.awt.Image img = FanGlyph.tray(trayIconPixels(), new Color(0xE2, 0xE2, 0xEA));
             trayIcon = new TrayIcon(img, "机械革命 · 风扇控制");
-            // 必须开着自动缩放：关掉后 Java 会把位图原样丢给系统，
-            // 系统按 16px 的格子画，细圆环会被压断（实测变成一段弧）。
-            // 开着时 AWT 会用系统托盘的实际尺寸做高质量缩放，图形完整。
+            // 必须开着自动缩放：关掉后 Java 把位图原样丢给系统，
+            // 系统按 16px 格子画，细圆环会被压断（看起来像缺了一截的弧）。
             trayIcon.setImageAutoSize(true);
             trayIcon.addActionListener(e -> {
                 if (trayPopup != null && trayPopup.isVisible()) { hideTrayMenu(); return; }
@@ -788,28 +815,24 @@ public class FanControl extends JFrame {
             });
             trayIcon.addMouseListener(new MouseAdapter() {
                 @Override public void mousePressed(MouseEvent e) {
-                    // 菜单已经开着时再按图标：先关菜单，并且这次松开不要再弹。
-                    // （任务栏层级高于玻璃窗时，点击到的是图标而不是玻璃窗）
+                    // 菜单开着时再按图标：先关菜单，且这次松开不要再弹
                     if (trayPopup != null && trayPopup.isVisible()) {
                         hideTrayMenu();
                         trayDismissedByPress = true;
                         return;
                     }
                     if (!isRight(e)) return;
-                    // 只记录，不弹菜单：Windows 通知区域图标支持拖拽排序，
-                    // 按下即弹菜单会和系统的拖拽手势打架（图标跟着光标走、菜单还盖在上面）。
                     trayPressPoint = java.awt.MouseInfo.getPointerInfo().getLocation();
                     trayPressAt = System.currentTimeMillis();
                 }
                 @Override public void mouseReleased(MouseEvent e) {
                     if (trayDismissedByPress) { trayDismissedByPress = false; return; }
                     if (!isRight(e)) return;
-                    // 指针按下后明显移动 = 用户在拖拽图标（排序 / 拖进隐藏栏），不弹菜单
+                    // 按下后指针明显移动 = 用户在拖拽托盘图标（排序 / 拖进隐藏栏），不弹菜单
                     if (trayPressPoint != null) {
                         java.awt.Point now = java.awt.MouseInfo.getPointerInfo().getLocation();
                         if (now.distance(trayPressPoint) > 8) { trayPressPoint = null; return; }
                     }
-                    // 长按也不算菜单点击
                     if (System.currentTimeMillis() - trayPressAt > 900) { trayPressPoint = null; return; }
                     trayPressPoint = null;
                     showTrayMenu();
@@ -822,16 +845,6 @@ public class FanControl extends JFrame {
         }
     }
 
-    /**
-     * 在鼠标指针处弹托盘菜单。关键点：
-     *  1. 用 MouseInfo.getPointerInfo() 取真实光标位置 —— TrayIcon 的 MouseEvent
-     *     坐标在 PerMonitorV2 + 托盘区并不可靠，会飘到屏幕角落。
-     *  2. 全屏透明玻璃窗铺在所有屏幕上：点任何地方 = 菜单 + 玻璃一起收。
-     *  3. 菜单只在右键"松开"时弹：按下后指针明显移动说明用户在拖拽托盘图标
-     *     （Windows 自带的排序/拖进隐藏栏手势），此时不弹菜单，避免和系统抢手势。
-     *     已显示时直接返回，否则重复触发会把吞咽窗重置，导致"必须点两下"。
-     */
-    /** 只有右键弹菜单；左键走 ActionListener 打开主窗口。 */
     private boolean isRight(MouseEvent e) {
         return e.getButton() == MouseEvent.BUTTON3 || e.isPopupTrigger();
     }
@@ -865,34 +878,18 @@ public class FanControl extends JFrame {
             trayPopup.toFront();
             trayPopup.requestFocus();
             startMenuWatch();
-
-            // 注意：这里绝不能再用 Robot 补一次合成点击。
-            // 光标此刻正停在托盘图标上，合成左键会被系统当成"按住图标开始拖拽"，
-            // 表现就是图标跟着鼠标跑、菜单也关不掉。
         } catch (Exception ignored) {}
-    }
-
-    /** 玻璃窗收到点击：收菜单。 */
-    private void swallowOrClose() {
-        hideTrayMenu();
-    }
-
-    private void hideTrayMenu() {
-        stopMenuWatch();
-        if (trayPopup != null) trayPopup.setVisible(false);
-        if (trayGlass != null) trayGlass.setVisible(false);
     }
 
     /**
      * 菜单的兜底关闭器。
-     * <p>玻璃窗只能收到落在自己身上的点击；而任务栏、其它程序的窗口在窗口层级上
-     * 排在玻璃窗之前，点它们时点击会被吃掉，菜单就收不掉（这就是「点其它区域关不掉」）。
-     * 这里改成直接读全局鼠标键状态：只要鼠标键在菜单之外被按下，就收起菜单，
-     * 与点击最终落到哪个窗口无关。
+     * 玻璃窗只能收到落在自己身上的点击；而任务栏、其它程序的窗口在窗口层级上
+     * 排在玻璃窗之前，点它们时点击被吃掉，菜单就收不掉。
+     * 这里直接读全局鼠标键状态：只要鼠标键在菜单之外被按下，就收起菜单。
      */
     private void startMenuWatch() {
         stopMenuWatch();
-        menuWatch = new javax.swing.Timer(40, e -> {
+        menuWatch = new Timer(40, e -> {
             if (trayPopup == null || !trayPopup.isVisible()) { stopMenuWatch(); return; }
             try {
                 java.awt.Point p = java.awt.MouseInfo.getPointerInfo().getLocation();
@@ -908,96 +905,17 @@ public class FanControl extends JFrame {
         if (menuWatch != null) { menuWatch.stop(); menuWatch = null; }
     }
 
-    /** 托盘菜单里的"一键开关强冷"，不用打开主窗口。 */
-    private void toggleFromTray() {
-        if (ec == null) {
-            restoreWindow();
-            return;
-        }
-        setBoost(!boosted, "托盘");
+    private void swallowOrClose() {
+        hideTrayMenu();
     }
 
-    private void restoreWindow() {
-        setVisible(true);
-        setExtendedState(JFrame.NORMAL);
-        toFront();
+    private void hideTrayMenu() {
+        stopMenuWatch();
+        if (trayPopup != null) trayPopup.setVisible(false);
+        if (trayGlass != null) trayGlass.setVisible(false);
     }
 
-    private void onCloseRequest() {
-        if (trayIcon != null) {
-            setVisible(false);
-            trayIcon.displayMessage("机械革命 · 风扇控制",
-                    "程序已最小化到托盘，风扇状态不受影响。", TrayIcon.MessageType.INFO);
-        } else {
-            exitApp();
-        }
-    }
-
-    private void exitApp() {
-        // 退出前若强冷开着，恢复用户原本的模式，避免风扇一直 100%
-        if (boosted && ec != null) {
-            try {
-                restoreMode();
-            } catch (Exception ignored) {}
-        }
-        if (timer != null) timer.stop();
-        if (trayIcon != null) SystemTray.getSystemTray().remove(trayIcon);
-        if (ec != null) ec.close();
-        if (logFile != null) logFile.close();
-        dispose();
-        System.exit(0);
-    }
-
-    // ==================== 连接 ====================
-    private void connect() {
-        try {
-            ec = new Ec();
-            connState = "已连接 " + ec.device();
-            lblConn.setText(connState);
-            lblConn.setForeground(C_OK);
-            logPane.append("信息", "EC 连接成功：" + ec.device());
-        } catch (Exception ex) {
-            connState = "连接失败";
-            lblConn.setText(connState);
-            lblConn.setForeground(C_HOT);
-            logPane.append("错误", "连接失败：" + ex.getMessage() + "（右键以管理员身份运行）");
-        }
-        // 读取初始模式：支持检测到"启动前强冷就已开着"
-        if (ec != null) {
-            int m = ec.read(Ec.ADDR_FAN_MODE);
-            if (m >= 0) {
-                savedMode = m & ~Ec.BIT_BOOST;
-                boosted = (m & Ec.BIT_BOOST) != 0;
-                boostWanted = boosted;   // 启动时若已在强冷，视为用户想要保持
-                toggle.setOn(boosted);
-                updateBoostStateLabel();
-                logPane.append("信息", "当前模式 " + Ec.describeMode(m)
-                        + (boosted ? "（强冷已开启）" : ""));
-            }
-        }
-    }
-
-    private void updateBoostStateLabel() {
-        lblBoostState.setText(boosted ? "强冷开启中 · 两风扇 100%" : "强冷已关闭 · EC 自动控制");
-        lblBoostState.setForeground(boosted ? C_HOT : C_DIM);
-        toggle.setOn(boosted);
-        updateTrayIcon();
-    }
-
-    /** 托盘图标跟随状态：强冷时变红，其余按主题取色。 */
-    private void updateTrayIcon() {
-        if (trayIcon == null) return;
-        Color c = boosted ? C_HOT : (darkTheme ? new Color(0xE2E2EA) : new Color(0x4A4E58));
-        trayIcon.setImage(FanGlyph.tray(trayIconPixels(), c));
-    }
-
-    /**
-     * 托盘图标的物理像素尺寸。
-     *
-     * Java 的 getTrayIconSize() 返回的是逻辑像素（16），而 150% 缩放下托盘格子实际是
-     * 24 物理像素 —— 直接给 16px 的图，Windows 会把它放大，图标就糊了。
-     * 所以这里按系统缩放比换算成物理像素来画。
-     */
+    /** 托盘图标的物理像素尺寸（考虑系统缩放），避免 Windows 把 16px 图放大导致模糊。 */
     private static int trayIconPixels() {
         int base = 16;
         try {
@@ -1012,7 +930,81 @@ public class FanControl extends JFrame {
         return Math.max(16, (int) Math.round(base * scale));
     }
 
-    // ==================== 刷新循环 ====================
+    /** 托盘图标跟随状态：强冷时变红，其余按主题取色。 */
+    private void updateTrayIcon() {
+        if (trayIcon == null) return;
+        Color c = boosted ? C_HOT : (darkTheme ? new Color(0xE2, 0xE2, 0xEA) : new Color(0x4A, 0x4E, 0x58));
+        trayIcon.setImage(FanGlyph.tray(trayIconPixels(), c));
+    }
+
+    private void toggleFromTray() {
+        if (ec == null) { restoreWindow(); return; }
+        setBoost(!boosted, "托盘");
+    }
+
+    private void restoreWindow() {
+        setVisible(true);
+        setState(java.awt.Frame.NORMAL);
+        toFront();
+        requestFocus();
+    }
+
+    private void hideToTray() {
+        setVisible(false);
+        if (trayIcon != null) {
+            trayIcon.displayMessage("机械革命 · 风扇控制",
+                    "已最小化到托盘，风扇状态不受影响。", TrayIcon.MessageType.INFO);
+        }
+    }
+
+    private void exitApp() {
+        if (boosted && ec != null) {
+            try { restoreMode(); } catch (Exception ignored) {}
+        }
+        if (timer != null) timer.stop();
+        if (menuWatch != null) menuWatch.stop();
+        if (gpuPoller != null) gpuPoller.running = false;
+        if (trayIcon != null) SystemTray.getSystemTray().remove(trayIcon);
+        if (ec != null) ec.close();
+        if (logFile != null) logFile.close();
+        dispose();
+        System.exit(0);
+    }
+
+    // ==================== 连接与刷新 ====================
+    private void connect() {
+        try {
+            ec = new Ec();
+            connState = "已连接 " + ec.device();
+            if (lblConn != null) { lblConn.setText(connState); lblConn.setForeground(C_OK); }
+            logPane.append("信息", "EC 连接成功：" + ec.device());
+        } catch (Exception ex) {
+            connState = "连接失败";
+            if (lblConn != null) { lblConn.setText(connState); lblConn.setForeground(C_HOT); }
+            logPane.append("错误", "连接失败：" + ex.getMessage() + "（右键以管理员身份运行）");
+        }
+        if (ec != null) {
+            int m = ec.read(Ec.ADDR_FAN_MODE);
+            if (m >= 0) {
+                savedMode = m & ~Ec.BIT_BOOST;
+                boosted = (m & Ec.BIT_BOOST) != 0;
+                boostWanted = boosted;
+                if (toggle != null) toggle.setOn(boosted);
+                updateBoostStateLabel();
+                logPane.append("信息", "当前模式 " + Ec.describeMode(m)
+                        + (boosted ? "（强冷已开启）" : ""));
+            }
+        }
+    }
+
+    private void updateBoostStateLabel() {
+        if (lblBoostState == null) return;
+        lblBoostState.setText(boosted ? "强冷开启中 · 两风扇 100%" : "强冷已关闭 · EC 自动控制");
+        lblBoostState.setForeground(boosted ? C_HOT : C_DIM);
+        if (toggle != null) toggle.setOn(boosted);
+        updateTrayIcon();
+    }
+
     private void startRefresh() {
         timer = new Timer(1500, e -> refresh());
         timer.start();
@@ -1029,23 +1021,31 @@ public class FanControl extends JFrame {
             int gD = ec.read(Ec.ADDR_FAN_R_DUTY);
             int mode = ec.read(Ec.ADDR_FAN_MODE);
 
-            cpuRpm.setText(cRpm >= 0 ? String.valueOf(cRpm) : "—");
-            gpuRpm.setText(gRpm >= 0 ? String.valueOf(gRpm) : "—");
-            cpuTemp.setText(cT >= 0 ? String.valueOf(cT) : "—");
-            gpuTemp.setText(gT >= 0 ? String.valueOf(gT) : "—");
-            cpuDuty.setText(cD >= 0 ? Ec.rawToPct(cD) + "%" : "—");
-            gpuDuty.setText(gD >= 0 ? Ec.rawToPct(gD) + "%" : "—");
-            lblMode.setText(Ec.describeMode(mode));
-            if (cT >= 0 && gT >= 0) {
+            cpuUsage = Ec.cpuUsagePercent();
+            int gU = gpuPoller != null ? gpuPoller.usage : -1;
+            gpuUsage = gU;
+
+            if (cpuCard != null) {
+                cpuCard.big.setText(cD >= 0 ? Ec.rawToPct(cD) + " %" : "— %");
+                cpuCard.rpm.setText(cRpm >= 0 ? cRpm + " RPM" : "— RPM");
+                cpuCard.temp.setText(cT >= 0 ? cT + " °C" : "—");
+                cpuCard.load.setText(cpuUsage >= 0 ? cpuUsage + " %" : "—");
+            }
+            if (gpuCard != null) {
+                gpuCard.big.setText(gD >= 0 ? Ec.rawToPct(gD) + " %" : "— %");
+                gpuCard.rpm.setText(gRpm >= 0 ? gRpm + " RPM" : "— RPM");
+                gpuCard.temp.setText(gT >= 0 ? gT + " °C" : "—");
+                gpuCard.load.setText(gpuUsage >= 0 ? gpuUsage + " %" : "—");
+            }
+            if (lblMode != null) lblMode.setText(Ec.describeMode(mode));
+            if (lblHot != null && cT >= 0 && gT >= 0) {
                 lblHot.setText("取 CPU / GPU 较高温度 · 当前最高 " + Math.max(cT, gT) + " °C");
             }
 
             if (mode >= 0) {
                 boolean now = (mode & Ec.BIT_BOOST) != 0;
                 if (now != boosted) {
-                    if (!now && boostWanted && chkKeep.isSelected()) {
-                        // 官方 GCUService 约每小时把 0x751 改回自己的模式，
-                        // 只要用户想要强冷，就立刻补回。
+                    if (!now && boostWanted && chkKeep != null && chkKeep.isSelected()) {
                         reassertBoost(mode);
                     } else {
                         logPane.append("警告", "检测到强冷状态被外部改变：" + Ec.describeMode(mode)
@@ -1071,7 +1071,6 @@ public class FanControl extends JFrame {
         setBoost(!boosted, "手动");
     }
 
-    /** 开/关强冷。source = "手动" 或 "自动"，用于日志。 */
     private void setBoost(boolean on, String source) {
         busy = true;
         try {
@@ -1109,11 +1108,7 @@ public class FanControl extends JFrame {
         }
     }
 
-    /**
-     * 被官方服务改回后自动补回强冷。
-     * 实测 GCUService 会在整点/约每 60 分钟把 0x751 重写成自己的模式（如 Turbo 0x10）。
-     * 这里做一次带节流的重写：5 秒内最多补一次，避免和官方服务来回抖动。
-     */
+    /** 被官方服务改回后自动补回强冷（5 秒内最多补一次，避免来回抖动）。 */
     private void reassertBoost(int mode) {
         long now = System.currentTimeMillis();
         if (now - lastReassertAt < 5000) return;
@@ -1143,43 +1138,110 @@ public class FanControl extends JFrame {
     }
 
     private void restoreMode() {
-        int target = savedMode & ~Ec.BIT_BOOST;
-        ec.write(Ec.ADDR_FAN_MODE, target);
-        int after = ec.read(Ec.ADDR_FAN_MODE);
-        if (after >= 0 && (after & Ec.BIT_BOOST) != 0) {
-            logPane.append("警告", "关闭强冷后 EC 仍保持强冷位（读回 0x"
-                    + String.format("%02X", after) + "）");
-        }
-        boosted = false;
+        if (ec == null) return;
+        ec.write(Ec.ADDR_FAN_MODE, savedMode);
+        boosted = (ec.read(Ec.ADDR_FAN_MODE) & Ec.BIT_BOOST) != 0;
     }
 
-    // ==================== 自动温控 ====================
-    private void autoLogic(int cpuT, int gpuT) {
-        if (!chkAuto.isSelected()) return;
-        if (cpuT < 0 || gpuT < 0) return;
-        int onTemp = (Integer) spOn.getValue();
-        int offTemp = (Integer) spOff.getValue();
-        if (offTemp > onTemp) offTemp = onTemp;   // 简单防呆
-
-        int hot = Math.max(cpuT, gpuT);
-        if (hot >= onTemp && !boosted) {
+    private void autoLogic(int cT, int gT) {
+        if (chkAuto == null || !chkAuto.isSelected()) return;
+        if (cT < 0 || gT < 0) return;
+        int hot = Math.max(cT, gT);
+        int on = (Integer) spOn.getValue();
+        int off = (Integer) spOff.getValue();
+        if (!boosted && hot >= on) {
             setBoost(true, "自动");
-        } else if (hot <= offTemp && boosted) {
+        } else if (boosted && hot <= off) {
             setBoost(false, "自动");
         }
     }
 
-    // ==================== 入口 ====================
-    public static void main(String[] args) {
-        System.setProperty("awt.useSystemAAFontSettings", "on");
-        System.setProperty("swing.aatext", "true");
-        try {
-            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-        } catch (Exception ignored) {}
+    // ==================== 主题 ====================
+    private void toggleTheme() {
+        applyPalette(!darkTheme);
+        saveTheme();
+        buildContent();
+        updateTrayIcon();
+    }
 
+    private Path settingsFile() {
+        String base = System.getenv("LOCALAPPDATA");
+        if (base == null) base = System.getProperty("java.io.tmpdir");
+        return Paths.get(base, "MechrevoFanControl", "settings.txt");
+    }
+
+    private void loadTheme() {
+        try {
+            Path f = settingsFile();
+            if (Files.exists(f)) {
+                String s = new String(Files.readAllBytes(f), StandardCharsets.UTF_8).trim();
+                if ("light".equalsIgnoreCase(s)) applyPalette(false);
+            }
+        } catch (IOException ignored) {}
+    }
+
+    private void saveTheme() {
+        try {
+            Path f = settingsFile();
+            Files.createDirectories(f.getParent());
+            Files.write(f, (darkTheme ? "dark" : "light").getBytes(StandardCharsets.UTF_8));
+        } catch (IOException ignored) {}
+    }
+
+    // ==================== 日志文件 ====================
+    private PrintWriter logFile;
+
+    private void openLogFile() {
+        try {
+            String base = System.getenv("LOCALAPPDATA");
+            if (base == null) base = System.getProperty("java.io.tmpdir");
+            Path dir = Paths.get(base, "MechrevoFanControl", "logs");
+            Files.createDirectories(dir);
+            Path f = dir.resolve(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd")) + ".log");
+            logFile = new PrintWriter(Files.newBufferedWriter(f, StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND));
+        } catch (IOException e) {
+            logFile = null;
+        }
+    }
+
+    // ==================== GPU 占用率轮询 ====================
+    class GpuPoller extends Thread {
+        volatile int usage = -1;
+        volatile boolean running = true;
+        GpuPoller() { setDaemon(true); }
+        @Override public void run() {
+            while (running) {
+                try {
+                    Process p = new ProcessBuilder("nvidia-smi",
+                            "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits")
+                            .redirectErrorStream(true).start();
+                    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                    p.waitFor();
+                    java.util.regex.Matcher m =
+                            java.util.regex.Pattern.compile("(\\d+)").matcher(out);
+                    usage = m.find() ? Integer.parseInt(m.group(1)) : -1;
+                } catch (Exception e) {
+                    usage = -1;
+                }
+                try { Thread.sleep(3000); } catch (InterruptedException e) { return; }
+            }
+        }
+    }
+
+    // ==================== main ====================
+    public static void main(String[] args) {
+        try {
+            javax.swing.UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
+        } catch (Exception ignored) {}
         SwingUtilities.invokeLater(() -> {
             FanControl f = new FanControl();
+            f.setLocationRelativeTo(null);
             f.setVisible(true);
+            // 窗口映射时可能只重绘「损坏区域」，旧窗口的残像素会留着；
+            // 显示后强制整窗重画一次。
+            f.getRootPane().paintImmediately(0, 0, f.getWidth(), f.getHeight());
+            f.repaint();
         });
     }
 }

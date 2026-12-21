@@ -93,6 +93,79 @@ public class Ec implements AutoCloseable {
         }
     }
 
+    // ==================== CPU 占用率 ====================
+    private static long lastIdle, lastKernel, lastUser;
+
+    /**
+     * CPU 占用率（百分比，0~100）。首次调用没有基线，返回 -1。
+     * 用 GetSystemTimes 读内核/用户/空闲时间，是 Windows 上最省的开销。
+     */
+    public static int cpuUsagePercent() {
+        try (Arena a = Arena.ofConfined()) {
+            var idle = a.allocate(8, 8);
+            var kernel = a.allocate(8, 8);
+            var user = a.allocate(8, 8);
+            if ((int) MF_GET_SYSTEM_TIMES.invokeExact(idle, kernel, user) == 0) return -1;
+            long i = ftValue(idle), k = ftValue(kernel), u = ftValue(user);
+            if (lastIdle == 0 && lastKernel == 0 && lastUser == 0) {
+                lastIdle = i; lastKernel = k; lastUser = u;
+                return -1;
+            }
+            long dIdle = i - lastIdle;
+            long dTotal = (k - lastKernel) + (u - lastUser);
+            lastIdle = i; lastKernel = k; lastUser = u;
+            if (dTotal <= 0) return -1;
+            long pct = Math.round(100.0 * (dTotal - dIdle) / dTotal);
+            return (int) Math.max(0, Math.min(100, pct));
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** FILETIME 是两个 DWORD，拼成 100ns 单位的计数。 */
+    private static long ftValue(MemorySegment seg) {
+        long lo = seg.get(ValueLayout.JAVA_INT, 0) & 0xFFFFFFFFL;
+        long hi = seg.get(ValueLayout.JAVA_INT, 4) & 0xFFFFFFFFL;
+        return (hi << 32) | lo;
+    }
+
+    // ==================== 窗口特效（DWM） ====================
+    /**
+     * 按窗口标题找句柄。DWM 特效需要 HWND，Java 没有公开 API，这里走 Win32。
+     * 注意 FindWindowW 的参数顺序：先类名（NULL 表示任意），后窗口标题。
+     */
+    public static long findWindowByTitle(String title) {
+        try (Arena a = Arena.ofConfined()) {
+            byte[] bytes = title.getBytes(java.nio.charset.StandardCharsets.UTF_16LE);
+            var seg = a.allocate(bytes.length + 2, 2);
+            MemorySegment.copy(bytes, 0, seg, ValueLayout.JAVA_BYTE, 0, bytes.length);
+            seg.set(ValueLayout.JAVA_CHAR, bytes.length / 2, (char) 0);   // 结尾 null
+            return (long) MF_FIND_WINDOW.invokeExact(MemorySegment.NULL, seg);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /**
+     * 打开 Windows 11 的系统级毛玻璃背景。
+     * acrylic=true → Acrylic（更透，适合浮层）；false → Mica（更沉稳，适合主窗口）。
+     * 返回是否成功（Win10 或不支持时返回 false，调用方自行降级）。
+     */
+    public static boolean enableSystemBackdrop(long hwnd, boolean acrylic) {
+        if (hwnd == 0) return false;
+        try (Arena a = Arena.ofConfined()) {
+            var v = a.allocate(ValueLayout.JAVA_INT);
+            v.set(ValueLayout.JAVA_INT, 0, acrylic ? 3 : 2);
+            int hr = (int) MF_DWM_SET_ATTR.invokeExact(hwnd, 38, v, 4);   // DWMWA_SYSTEMBACKDROP_TYPE
+            var c = a.allocate(ValueLayout.JAVA_INT);
+            c.set(ValueLayout.JAVA_INT, 0, 2);                            // DWMWCP_ROUND
+            MF_DWM_SET_ATTR.invokeExact(hwnd, 33, c, 4);                  // DWMWA_WINDOW_CORNER_PREFERENCE
+            return hr == 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     // ==================== FFM 绑定 ====================
     private static final Linker LINKER = Linker.nativeLinker();
     private static final SymbolLookup K32 =
@@ -106,6 +179,9 @@ public class Ec implements AutoCloseable {
     private static final MethodHandle MF_CLOSE;
     private static final MethodHandle MF_LASTERR;
     private static final MethodHandle MF_ASYNC_KEY_STATE;
+    private static final MethodHandle MF_GET_SYSTEM_TIMES;
+    private static final MethodHandle MF_FIND_WINDOW;
+    private static final MethodHandle MF_DWM_SET_ATTR;
 
     static {
         try {
@@ -130,6 +206,20 @@ public class Ec implements AutoCloseable {
             MF_ASYNC_KEY_STATE = LINKER.downcallHandle(U32.find("GetAsyncKeyState").orElseThrow(),
                     FunctionDescriptor.of(ValueLayout.JAVA_SHORT,
                             ValueLayout.JAVA_INT));
+            // CPU 占用率：GetSystemTimes 在 kernel32
+            MF_GET_SYSTEM_TIMES = LINKER.downcallHandle(K32.find("GetSystemTimes").orElseThrow(),
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            // 找窗口：FindWindowW 在 user32，参数是 (类名, 窗口标题)
+            MF_FIND_WINDOW = LINKER.downcallHandle(U32.find("FindWindowW").orElseThrow(),
+                    FunctionDescriptor.of(ValueLayout.JAVA_LONG,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            // DWM 背景特效：dwmapi.dll
+            SymbolLookup dwm = SymbolLookup.libraryLookup("dwmapi.dll", Arena.global());
+            MF_DWM_SET_ATTR = LINKER.downcallHandle(dwm.find("DwmSetWindowAttribute").orElseThrow(),
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                            ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT,
+                            ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
         } catch (Throwable t) {
             throw new ExceptionInInitializerError(t);
         }
