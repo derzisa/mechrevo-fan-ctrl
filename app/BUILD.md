@@ -124,6 +124,44 @@ jlink --add-modules java.base,java.desktop \
 改动运行时模块后一定要**实测启动**（缺模块会直接
 `NoClassDefFoundError`），确认窗口能开、EC 能连再发版。
 
+## 截图与发版说明
+
+### 截图不要用 Robot 抓屏
+
+`Robot.createScreenCapture` 拍的是**屏幕**，不是你那个窗口 —— 置顶经常不生效，
+就会把盖在上面的别的程序一起拍进去。
+
+正确做法：直接渲染组件树，完全不碰屏幕：
+
+```java
+BufferedImage img = new BufferedImage(frame.getWidth(), frame.getHeight(), TYPE_INT_ARGB);
+Graphics2D g = img.createGraphics();
+frame.printAll(g);      // 画的是组件树，不会拍到别的窗口
+g.dispose();
+```
+
+另外：**提交前必须逐张肉眼核对**图片内容，别只看文件名。
+
+### 公开仓库一旦误提交，怎么收场
+
+删文件没用（历史里还在）。完整流程：
+
+1. `git filter-branch --index-filter 'git rm --cached --ignore-unmatch <路径>' --prune-empty --tag-name-filter cat -- --all`
+   → 删掉 `refs/original/*`、`reflog expire` + `gc --prune=now`，再 `push --force`
+2. **注意 filter-branch 是按路径过滤的**：同路径后来的正常文件会被一起删掉，记得补回来
+3. **旧 commit SHA 在 GitHub 清理前仍能访问**（提交页、contents API 都还能下到图），
+   真正的彻底删除要提 [GitHub Support](https://github.com/contact/support) 让官方跑 GC
+4. 急着要立刻封口：先把仓库转 **private**，匿名访问立刻全部 404
+   （token 需要 `repo` scope，`PATCH /repos/{owner}/{repo}` 传 `{"private":true}`）
+
+### GitHub API 的几个坑（无 gh CLI 时）
+
+- **创建 release 时若 tag 已存在，别带 `target_commitish`** → GitHub 返回 500 空响应
+- **PowerShell 的 `ConvertTo-Json` 会把字符串序列化成 `{"value":…,"Count":1}`** →
+  手写 JSON 字符串再 `--data-binary @file`
+- **`uploads.github.com` 用 curl 可能连不通**，用 .NET 的
+  `Invoke-WebRequest -Method Post -InFile` 更稳
+
 ## 重新打包（独立 EXE）
 
 ```bash
