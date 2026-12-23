@@ -79,6 +79,9 @@ public class FanControl extends JFrame {
     private ThemeToggle themeBtn;
     private BufferedImage fallbackBackdrop;
     private BufferedImage bgCache;
+    private WindowGestures gestures;   // 顶部可拖动 + 四边可缩放
+    private boolean maximized = false;
+    private Rectangle restoreBounds;
 
     private TrayMenu tray;          // 托盘图标 + 菜单
 
@@ -102,11 +105,12 @@ public class FanControl extends JFrame {
                 FanGlyph.fan(32, new Color(0xFF6B5E), true),
                 FanGlyph.fan(48, new Color(0xFF6B5E), true)));
 
+        gestures = new WindowGestures(this);
         buildContent();
         // 圆角窗口（未装饰窗口可用 setShape 裁剪）
         addComponentListener(new java.awt.event.ComponentAdapter() {
             @Override public void componentResized(java.awt.event.ComponentEvent e) {
-                setShape(new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), 24, 24));
+                applyShape();
             }
         });
 
@@ -153,10 +157,14 @@ public class FanControl extends JFrame {
         JPanel inner = new JPanel(new BorderLayout());
         inner.setOpaque(false);
         inner.setBorder(BorderFactory.createEmptyBorder(16, 20, 18, 20));
+        // JComponent 的最大尺寸默认等于首选尺寸；BorderLayout 算首选尺寸时
+        // 中心组件又不参与高度 —— 不放开的话窗口拉大时内容长不大
+        inner.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
         inner.add(buildTitleBar(), BorderLayout.NORTH);
         inner.add(buildBody(), BorderLayout.CENTER);
         root.add(inner, BorderLayout.CENTER);
 
+        if (gestures != null) gestures.install(root);
         setContentPane(root);
         revalidate();
         repaint();
@@ -239,11 +247,12 @@ public class FanControl extends JFrame {
         themeBtn = new ThemeToggle(theme);
         themeBtn.addActionListener(e -> toggleTheme());
         right.add(themeBtn);
-        right.add(windowButton("min", this::hideToTray));
+        right.add(windowButton("min", this::minimizeToTaskbar));
+        right.add(windowButton("max", this::toggleMaximize));
         right.add(windowButton("close", this::hideToTray));
         bar.add(right, BorderLayout.EAST);
 
-        enableDrag(bar);
+        if (gestures != null) gestures.install(bar);
         return bar;
     }
 
@@ -265,6 +274,14 @@ public class FanControl extends JFrame {
                 int cx = getWidth() / 2, cy = getHeight() / 2, s = 5;
                 if ("min".equals(kind)) {
                     g2.draw(new java.awt.geom.Line2D.Double(cx - s, cy, cx + s, cy));
+                } else if ("max".equals(kind)) {
+                    if (maximized) {
+                        // 还原：两个错位的方框
+                        g2.draw(new RoundRectangle2D.Double(cx - s + 2, cy - s, s * 2 - 1, s * 2 - 1, 2, 2));
+                        g2.draw(new RoundRectangle2D.Double(cx - s - 1, cy - s + 3, s * 2 - 4, s * 2 - 4, 2, 2));
+                    } else {
+                        g2.draw(new RoundRectangle2D.Double(cx - s, cy - s, s * 2, s * 2, 2, 2));
+                    }
                 } else {
                     g2.draw(new java.awt.geom.Line2D.Double(cx - s, cy - s, cx + s, cy + s));
                     g2.draw(new java.awt.geom.Line2D.Double(cx - s, cy + s, cx + s, cy - s));
@@ -283,25 +300,6 @@ public class FanControl extends JFrame {
         return b;
     }
 
-    /** 按住标题栏拖动窗口。 */
-    private void enableDrag(Component c) {
-        final java.awt.Point[] anchor = {null};
-        c.addMouseListener(new MouseAdapter() {
-            @Override public void mousePressed(MouseEvent e) {
-                java.awt.Point p = e.getLocationOnScreen();
-                anchor[0] = new java.awt.Point(p.x - getX(), p.y - getY());
-            }
-            @Override public void mouseReleased(MouseEvent e) { anchor[0] = null; }
-        });
-        c.addMouseMotionListener(new MouseMotionAdapter() {
-            @Override public void mouseDragged(MouseEvent e) {
-                if (anchor[0] == null) return;
-                java.awt.Point p = e.getLocationOnScreen();
-                setLocation(p.x - anchor[0].x, p.y - anchor[0].y);
-            }
-        });
-    }
-
     // ==================== 主体 ====================
     private JPanel buildBody() {
         // 用 GridBagLayout 而不是 BoxLayout：
@@ -309,6 +307,7 @@ public class FanControl extends JFrame {
         // 结果卡片被压成窄条、模式条铺不满。
         JPanel body = new JPanel(new GridBagLayout());
         body.setOpaque(false);
+        body.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.fill = GridBagConstraints.HORIZONTAL;
         gbc.anchor = GridBagConstraints.NORTH;
@@ -318,6 +317,7 @@ public class FanControl extends JFrame {
         // ---- 指标卡 ----
         JPanel cards = new JPanel(new GridLayout(1, 2, 14, 0));
         cards.setOpaque(false);
+        cards.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
         cards.setPreferredSize(new Dimension(0, 186));
         // 换主题会重建界面，但曲线历史不该被清空
         Glass.Sparkline ns1 = new Glass.Sparkline(60);
@@ -457,6 +457,9 @@ public class FanControl extends JFrame {
         logCard.setOpaque(false);
         logCard.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
         logCard.setPreferredSize(new Dimension(0, 150));
+        // JComponent 的最大尺寸默认等于首选尺寸，不放开的话窗口拉高时
+        // 多出来的空间谁也吃不掉（日志区不会长高）
+        logCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
         if (logPane == null) {
             logPane = new LogPane(theme);
             logPane.setEditable(false);
@@ -474,7 +477,10 @@ public class FanControl extends JFrame {
         sp.getVerticalScrollBar().setPreferredSize(new Dimension(6, 0));
         logCard.add(sp, BorderLayout.CENTER);
         logCard.setVisible(logOpen);
-        gbc.gridx = 0; gbc.gridy = 6; gbc.weighty = 1; gbc.insets = new Insets(0, 0, 0, 0);
+        // 日志区要能吃下窗口拉多出来的高度：weighty=1 只负责分到空间，
+        // 真正让它长高还得 fill=BOTH（fill=HORIZONTAL 时高度锁死在首选尺寸）
+        gbc.gridx = 0; gbc.gridy = 6; gbc.weighty = 1; gbc.fill = GridBagConstraints.BOTH;
+        gbc.insets = new Insets(0, 0, 0, 0);
         body.add(logCard, gbc);
 
         return body;
@@ -497,6 +503,30 @@ public class FanControl extends JFrame {
         setState(java.awt.Frame.NORMAL);
         toFront();
         requestFocus();
+    }
+
+    /** 真正的最小化：缩到任务栏，程序继续跑，点任务栏能再打开。 */
+    private void minimizeToTaskbar() {
+        setState(java.awt.Frame.ICONIFIED);
+    }
+
+    /** 最大化铺满工作区（不含任务栏），再点还原到原来的位置大小。 */
+    private void toggleMaximize() {
+        if (maximized) {
+            setBounds(restoreBounds);
+            maximized = false;
+        } else {
+            restoreBounds = getBounds();
+            setBounds(GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds());
+            maximized = true;
+        }
+        applyShape();
+    }
+
+    /** 圆角窗口的形状：最大化时不再切圆角。 */
+    private void applyShape() {
+        int r = maximized ? 4 : 24;
+        setShape(new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), r, r));
     }
 
     private void hideToTray() {
