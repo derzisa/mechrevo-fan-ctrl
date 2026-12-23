@@ -80,6 +80,8 @@ public class FanControl extends JFrame {
     private BufferedImage fallbackBackdrop;
     private BufferedImage bgCache;
     private WindowGestures gestures;   // 顶部可拖动 + 四边可缩放
+    private static FanControl running; // 正在运行的实例（给第二个实例用）
+    private static final int SINGLE_PORT = 39217;
     private boolean maximized = false;
     private Rectangle restoreBounds;
 
@@ -505,6 +507,13 @@ public class FanControl extends JFrame {
         requestFocus();
     }
 
+    /** 第二个实例启动时调用：把已经跑着的窗口叫到前台。 */
+    private static void activateRunning() {
+        SwingUtilities.invokeLater(() -> {
+            if (running != null) running.restoreWindow();
+        });
+    }
+
     /** 真正的最小化：缩到任务栏，程序继续跑，点任务栏能再打开。 */
     private void minimizeToTaskbar() {
         setState(java.awt.Frame.ICONIFIED);
@@ -709,8 +718,23 @@ public class FanControl extends JFrame {
         try {
             javax.swing.UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
         } catch (Exception ignored) {}
+
+        // 单实例：桌面快捷方式被双击时不再多开一个进程。
+        // 已经有实例在跑的话，通知它把窗口叫到前台，然后自己安静退出。
+        boolean primary = SingleInstance.becomePrimary(
+                java.nio.file.Paths.get(
+                        System.getenv("LOCALAPPDATA") == null
+                                ? System.getProperty("java.io.tmpdir")
+                                : System.getenv("LOCALAPPDATA"),
+                        "MechrevoFanControl", "instance.lock"),
+                SINGLE_PORT, FanControl::activateRunning);
+        if (!primary) {
+            System.exit(0);
+        }
+
         SwingUtilities.invokeLater(() -> {
             FanControl f = new FanControl();
+            running = f;
             f.setLocationRelativeTo(null);
             f.setVisible(true);
             // 窗口映射时可能只重绘「损坏区域」，旧窗口的残像素会留着；

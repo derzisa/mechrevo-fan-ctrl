@@ -42,7 +42,7 @@ mechrevo-fan-ctrl/
 
 | 深色主题 | 浅色主题 |
 |---|---|
-| ![深色主题](docs/ui-v1.7.2-dark.png) | ![浅色主题](docs/ui-v1.7.2-light.png) |
+| ![深色主题](docs/ui-v1.8.1-dark.png) | ![浅色主题](docs/ui-v1.8.1-light.png) |
 
 ## 一、风扇是怎么被控制的
 
