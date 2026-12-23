@@ -81,9 +81,7 @@ public class FanControl extends JFrame {
     private BufferedImage bgCache;
     private WindowGestures gestures;   // 顶部可拖动 + 四边可缩放
     private static FanControl running; // 正在运行的实例（给第二个实例用）
-    private JPanel fadeOverlay;          // 换主题时的交叉淡入层
-    private BufferedImage fadeImage;    // 换主题前的画面
-    private double fadeAlpha = 0;
+    private final ThemeFade fade = new ThemeFade(this::repaintNow);   // 换主题的交叉淡入层
     private static final int SINGLE_PORT = 39217;
     private boolean maximized = false;
     private Rectangle restoreBounds;
@@ -144,10 +142,24 @@ public class FanControl extends JFrame {
 
         JPanel root = new JPanel(new BorderLayout()) {
             @Override protected void paintComponent(Graphics g) {
+                // 过渡期间：整窗只画一张**不透明的混合图**（旧主题 → 新主题），
+                // 底下的实时内容一律不画。
+                // 这样曲线那种会自己重绘一小块的组件无论怎么动，
+                // 屏幕上显示的都只是同一张混合图，不可能撕开。
+                if (fade.active()) {
+                    fade.paint(g, getWidth(), getHeight());
+                    return;
+                }
                 Graphics2D g2 = (Graphics2D) g.create();
                 paintBackdrop(g2, getWidth(), getHeight());
                 g2.dispose();
                 super.paintComponent(g);
+            }
+
+            /** 混合图已经是最终画面，过渡期间不再画内容。 */
+            @Override public void paintChildren(Graphics g) {
+                if (fade.active()) return;
+                super.paintChildren(g);
             }
         };
         // 根面板必须是不透明的！
@@ -611,17 +623,6 @@ public class FanControl extends JFrame {
         if (cpuCard != null) cpuCard.tick();
         if (gpuCard != null) gpuCard.tick();
         if (toggle != null) toggle.tick();
-        // 主题交叉淡入：旧画面盖在上面逐步变透明
-        if (fadeAlpha > 0) {
-            fadeAlpha -= 0.09;                 // 20fps 下约 280ms
-            if (fadeAlpha <= 0) {
-                fadeAlpha = 0;
-                if (fadeOverlay != null) getLayeredPane().remove(fadeOverlay);
-                fadeImage = null;
-            } else if (fadeOverlay != null) {
-                fadeOverlay.repaint();
-            }
-        }
     }
 
     private void refresh() {
@@ -675,8 +676,9 @@ public class FanControl extends JFrame {
 
     // ==================== 主题 ====================
     private void toggleTheme() {
-        // 先把当前画面拍下来，重建后让它渐隐、新主题从底下透出来 —— 交叉淡入
-        BufferedImage before = snapshot();
+        fade.clear();                       // 上一次淡入没结束就重来
+        BufferedImage before = snapshot();  // 旧主题整屏
+
         applyPalette(!theme.dark);
         bgCache = null;          // 背景位图带配色，换主题必须重画
         setBackground(theme.bg);
@@ -684,25 +686,39 @@ public class FanControl extends JFrame {
         buildContent();
         if (tray != null) tray.setTheme(theme);
         if (tray != null) tray.setBoostOn(isBoostOn());
-        // 顺序很关键：**先盖旧画面，再画新内容**。
-        // 反过来的话会先闪一下新主题、再跳回旧主题，看着就是黑一下白一下。
-        // 旧画面盖住的瞬间，屏幕上本来就是旧画面，看不出任何变化；
-        // 新内容画在它下面看不见，等旧画面渐隐，新主题自然透出来。
-        fadeFrom(before);
         try {
-            // 先跑布局：buildContent 之后组件的 bounds 还是旧的，
-            // 不 validate 就直接画，新旧两层会错位，露出的就是旧像素
-            validate();
-            getRootPane().paintImmediately(0, 0, getWidth(), getHeight());
+            validate();          // 先跑布局，bounds 还是旧的话快照会错位
         } catch (Throwable ignored) {}
-        repaint();
+        // 新主题整屏。snapshot 走 printAll —— 只画到内存，**不碰屏幕**，
+        // 所以这一刻屏幕上仍然是旧主题，绝不会闪出一下新主题。
+        BufferedImage after = snapshot();
+
+        // 开始交叉淡入：p=0 的第一帧就是旧主题，然后连续变成新主题。
+        fade.begin(before, after);
     }
 
-    /** 渲染当前窗口内容（不碰屏幕）。 */
+    /**
+     * 立刻整窗重绘（同步）。
+     *
+     * 淡入的每一帧都要「整窗一次、同一时刻的同一个 alpha」，
+     * 用 repaint() 是异步的，中间可能被别的局部重绘插进来，
+     * 于是某些块的 alpha 比别处新一点 —— 那就是又一处闪烁。
+     * paintImmediately 同步画完，不给别的重绘插队的机会。
+     */
+    private void repaintNow() {
+        try {
+            if (!isShowing()) return;
+            getRootPane().paintImmediately(0, 0, getWidth(), getHeight());
+        } catch (Throwable ignored) {}
+    }
+
+    /**
+     * 渲染当前窗口内容（不碰屏幕），作为交叉淡入的一侧。
+     */
     private BufferedImage snapshot() {
         try {
             BufferedImage img = new BufferedImage(Math.max(1, getWidth()),
-                    Math.max(1, getHeight()), BufferedImage.TYPE_INT_ARGB);
+                    Math.max(1, getHeight()), BufferedImage.TYPE_INT_RGB);
             Graphics2D g = img.createGraphics();
             printAll(g);
             g.dispose();
@@ -710,32 +726,6 @@ public class FanControl extends JFrame {
         } catch (Throwable t) {
             return null;
         }
-    }
-
-    /** 旧画面盖在上面渐隐，新画面从底下透出来。 */
-    private void fadeFrom(BufferedImage old) {
-        if (old == null) return;
-        fadeImage = old;
-        fadeAlpha = 1.0;
-        if (fadeOverlay == null) {
-            fadeOverlay = new JPanel() {
-                @Override protected void paintComponent(Graphics g) {
-                    if (fadeImage == null) return;
-                    Graphics2D g2 = (Graphics2D) g.create();
-                    g2.setComposite(java.awt.AlphaComposite.getInstance(
-                            java.awt.AlphaComposite.SRC_OVER, (float) fadeAlpha));
-                    g2.drawImage(fadeImage, 0, 0, null);
-                    g2.dispose();
-                }
-            };
-            fadeOverlay.setOpaque(false);
-            fadeOverlay.setEnabled(false);   // 只是盖一层，别挡鼠标
-        }
-        fadeOverlay.setBounds(0, 0, getWidth(), getHeight());
-        JLayeredPane lp = getLayeredPane();
-        lp.remove(fadeOverlay);
-        lp.add(fadeOverlay, JLayeredPane.DRAG_LAYER);
-        fadeOverlay.repaint();
     }
 
     private Path settingsFile() {
