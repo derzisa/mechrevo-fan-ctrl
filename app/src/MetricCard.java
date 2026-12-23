@@ -74,26 +74,30 @@ public class MetricCard extends JPanel {
         g2.setColor(theme.dim);
         g2.drawString(rpm, x, 104);
 
-        // 右上角：温度 / 占用，数值右对齐
+        // 右上角：温度 / 占用。标签小、数字大，两行右对齐成一条竖线
         int rx = getWidth() - 20;
+        final int gap = 8;
         g2.setFont(UiFonts.SMALL);
         FontMetrics fs = g2.getFontMetrics();
+        g2.setFont(UiFonts.STAT);
+        FontMetrics fv = g2.getFontMetrics();
+        g2.setFont(UiFonts.SMALL);
         g2.setColor(theme.subtle);
         int lw = fs.stringWidth("温度");
-        int vw = fs.stringWidth(temp);
-        g2.drawString("温度", rx - vw - 10 - lw, 58);
-        g2.setFont(UiFonts.BOLD);
+        int vw = fv.stringWidth(temp);
+        g2.drawString("温度", rx - vw - gap - lw, 62);
+        g2.setFont(UiFonts.STAT);
         g2.setColor(tempColor());
-        g2.drawString(temp, rx - g2.getFontMetrics().stringWidth(temp), 58);
+        g2.drawString(temp, rx - vw, 62);
 
         g2.setFont(UiFonts.SMALL);
         g2.setColor(theme.subtle);
         lw = fs.stringWidth("占用");
-        vw = fs.stringWidth(load);
-        g2.drawString("占用", rx - vw - 10 - lw, 82);
-        g2.setFont(UiFonts.BOLD);
+        vw = fv.stringWidth(load);
+        g2.drawString("占用", rx - vw - gap - lw, 94);
+        g2.setFont(UiFonts.STAT);
         g2.setColor(theme.dim);
-        g2.drawString(load, rx - g2.getFontMetrics().stringWidth(load), 82);
+        g2.drawString(load, rx - vw, 94);
 
         g2.dispose();
     }

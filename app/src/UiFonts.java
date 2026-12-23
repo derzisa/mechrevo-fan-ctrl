@@ -21,4 +21,8 @@ public final class UiFonts {
     public static final Font MINI  = new Font("Consolas", Font.PLAIN, 13);
     /** 百分号等单位：比大数字低一级，与数字基线对齐。 */
     public static final Font UNIT  = new Font("Consolas", Font.BOLD, 20);
+    /** 指标数字（温度 / 占用）：比正文大一号，含 ° 和中文时不缺字形。 */
+    public static final Font STAT  = new Font(UI, Font.BOLD, 19);
+    /** 说明行（比正文略大）。 */
+    public static final Font MEDIUM = new Font(UI, Font.PLAIN, 15);
 }

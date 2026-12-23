@@ -403,7 +403,7 @@ public class FanControl extends JFrame {
         auto.add(row1);
 
         lblHot = new JLabel("取 CPU / GPU 较高温度 · 当前最高 — °C", SwingConstants.CENTER);
-        lblHot.setFont(F_SMALL);
+        lblHot.setFont(UiFonts.MEDIUM);
         lblHot.setForeground(theme.dim);
         lblHot.setAlignmentX(Component.CENTER_ALIGNMENT);
         lblHot.setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
