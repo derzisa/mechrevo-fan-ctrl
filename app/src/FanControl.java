@@ -684,11 +684,17 @@ public class FanControl extends JFrame {
         buildContent();
         if (tray != null) tray.setTheme(theme);
         if (tray != null) tray.setBoostOn(isBoostOn());
-        // 整窗同步重画一次：换主题后旧主题的残像素必须立刻盖掉
+        // 顺序很关键：**先盖旧画面，再画新内容**。
+        // 反过来的话会先闪一下新主题、再跳回旧主题，看着就是黑一下白一下。
+        // 旧画面盖住的瞬间，屏幕上本来就是旧画面，看不出任何变化；
+        // 新内容画在它下面看不见，等旧画面渐隐，新主题自然透出来。
+        fadeFrom(before);
         try {
+            // 先跑布局：buildContent 之后组件的 bounds 还是旧的，
+            // 不 validate 就直接画，新旧两层会错位，露出的就是旧像素
+            validate();
             getRootPane().paintImmediately(0, 0, getWidth(), getHeight());
         } catch (Throwable ignored) {}
-        fadeFrom(before);
         repaint();
     }
 
