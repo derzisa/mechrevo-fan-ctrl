@@ -81,6 +81,9 @@ public class FanControl extends JFrame {
     private BufferedImage bgCache;
     private WindowGestures gestures;   // 顶部可拖动 + 四边可缩放
     private static FanControl running; // 正在运行的实例（给第二个实例用）
+    private JPanel fadeOverlay;          // 换主题时的交叉淡入层
+    private BufferedImage fadeImage;    // 换主题前的画面
+    private double fadeAlpha = 0;
     private static final int SINGLE_PORT = 39217;
     private boolean maximized = false;
     private Rectangle restoreBounds;
@@ -598,13 +601,27 @@ public class FanControl extends JFrame {
         timer.start();
         // 动画定时器：30fps 驱动数字缓动、曲线缓动、强冷按钮呼吸。
         // 只在真的有东西在动的时候才产生重绘，空闲时几乎不耗 CPU。
-        anim = new Timer(50, e -> {
-            if (cpuCard != null) cpuCard.tick();
-            if (gpuCard != null) gpuCard.tick();
-            if (toggle != null) toggle.tick();
-        });
+        anim = new Timer(50, e -> animTick());
         anim.setRepeats(true);
         anim.start();
+    }
+
+    /** 动画定时器的一帧：数字缓动、曲线缓动、按钮过渡、主题淡入。 */
+    private void animTick() {
+        if (cpuCard != null) cpuCard.tick();
+        if (gpuCard != null) gpuCard.tick();
+        if (toggle != null) toggle.tick();
+        // 主题交叉淡入：旧画面盖在上面逐步变透明
+        if (fadeAlpha > 0) {
+            fadeAlpha -= 0.09;                 // 20fps 下约 280ms
+            if (fadeAlpha <= 0) {
+                fadeAlpha = 0;
+                if (fadeOverlay != null) getLayeredPane().remove(fadeOverlay);
+                fadeImage = null;
+            } else if (fadeOverlay != null) {
+                fadeOverlay.repaint();
+            }
+        }
     }
 
     private void refresh() {
@@ -658,6 +675,8 @@ public class FanControl extends JFrame {
 
     // ==================== 主题 ====================
     private void toggleTheme() {
+        // 先把当前画面拍下来，重建后让它渐隐、新主题从底下透出来 —— 交叉淡入
+        BufferedImage before = snapshot();
         applyPalette(!theme.dark);
         bgCache = null;          // 背景位图带配色，换主题必须重画
         setBackground(theme.bg);
@@ -669,7 +688,48 @@ public class FanControl extends JFrame {
         try {
             getRootPane().paintImmediately(0, 0, getWidth(), getHeight());
         } catch (Throwable ignored) {}
+        fadeFrom(before);
         repaint();
+    }
+
+    /** 渲染当前窗口内容（不碰屏幕）。 */
+    private BufferedImage snapshot() {
+        try {
+            BufferedImage img = new BufferedImage(Math.max(1, getWidth()),
+                    Math.max(1, getHeight()), BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g = img.createGraphics();
+            printAll(g);
+            g.dispose();
+            return img;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 旧画面盖在上面渐隐，新画面从底下透出来。 */
+    private void fadeFrom(BufferedImage old) {
+        if (old == null) return;
+        fadeImage = old;
+        fadeAlpha = 1.0;
+        if (fadeOverlay == null) {
+            fadeOverlay = new JPanel() {
+                @Override protected void paintComponent(Graphics g) {
+                    if (fadeImage == null) return;
+                    Graphics2D g2 = (Graphics2D) g.create();
+                    g2.setComposite(java.awt.AlphaComposite.getInstance(
+                            java.awt.AlphaComposite.SRC_OVER, (float) fadeAlpha));
+                    g2.drawImage(fadeImage, 0, 0, null);
+                    g2.dispose();
+                }
+            };
+            fadeOverlay.setOpaque(false);
+            fadeOverlay.setEnabled(false);   // 只是盖一层，别挡鼠标
+        }
+        fadeOverlay.setBounds(0, 0, getWidth(), getHeight());
+        JLayeredPane lp = getLayeredPane();
+        lp.remove(fadeOverlay);
+        lp.add(fadeOverlay, JLayeredPane.DRAG_LAYER);
+        fadeOverlay.repaint();
     }
 
     private Path settingsFile() {

@@ -8,19 +8,23 @@ import java.awt.image.BufferedImage;
 /**
  * 强冷开关：一个圆形玻璃按钮。
  *
- * 圆盘主体（渐变 + 图标 + 文字）缓存成位图，动画帧只 blit；
- * 开启时外圈有呼吸辉光。
+ * 开与关之间是**过渡**而不是瞬切：anim 在 0（关）与 1（开）之间缓动，
+ * 圆盘颜色、图标颜色、两行提示文字都按 anim 插值。
+ *
+ * 圆盘主体（渐变 + 图标 + 文字）缓存成位图，状态没变时只 blit。
  */
 public class RoundToggle extends JButton {
 
     private final Theme theme;
-    private boolean on = false;
+    private boolean on = false;        // 目标状态
+    private double anim = 0;          // 0=关 1=开，缓动插值
     private boolean hover = false;
     private boolean pressed = false;
-    private double phase = 0;
+    private double phase = 0;         // 呼吸辉光的相位
     private BufferedImage body;
     private int bodyW = 0, bodyH = 0;
     private boolean bodyOn = false, bodyHover = false, bodyPressed = false;
+    private double bodyAnim = -1;
 
     public RoundToggle(Theme theme) {
         this.theme = theme;
@@ -42,15 +46,28 @@ public class RoundToggle extends JButton {
         });
     }
 
-    public void setOn(boolean v) { this.on = v; repaint(); }
+    public void setOn(boolean v) {
+        if (v != on) { on = v; repaint(); }
+    }
 
-    /** 呼吸辉光：开启时辉光半径随时间起伏。 */
+    /** 呼吸辉光 + 开关过渡。返回是否还需要继续动。 */
     public boolean tick() {
-        if (!on) return false;
-        phase += 0.06;
-        if (phase > Math.PI * 2) phase -= Math.PI * 2;
-        repaint();
-        return true;
+        boolean moving = false;
+        double target = on ? 1.0 : 0.0;
+        if (Math.abs(anim - target) > 0.002) {
+            anim += (target - anim) * 0.22;
+            moving = true;
+        } else if (anim != target) {
+            anim = target;
+            moving = true;
+        }
+        if (on) {                       // 开启时呼吸辉光一直走
+            phase += 0.06;
+            if (phase > Math.PI * 2) phase -= Math.PI * 2;
+            moving = true;
+        }
+        if (moving) repaint();
+        return moving;
     }
 
     // 只画自己，不走 LAF 的按钮绘制（否则悬停时会留下一个方框残影）
@@ -64,27 +81,29 @@ public class RoundToggle extends JButton {
         double cx = w / 2.0, cy = h / 2.0;
         double r = size / 2.0;
 
-        // 呼吸辉光：只画几圈描边，很便宜
-        if (on) {
+        // 呼吸辉光：只画几圈描边，很便宜；强度跟着开关过渡走
+        if (anim > 0.01) {
             double pulse = 1.0 + 0.05 * Math.sin(phase);
             g2.setStroke(new BasicStroke(2.4f));
             for (int i = 3; i >= 1; i--) {
-                g2.setColor(new Color(theme.hot.getRed(), theme.hot.getGreen(), theme.hot.getBlue(), 22 - i * 5));
+                int a = (int) ((22 - i * 5) * anim);
+                g2.setColor(new Color(theme.hot.getRed(), theme.hot.getGreen(), theme.hot.getBlue(), a));
                 double rr = (r + 6) * pulse + i * 4;
                 g2.draw(new Ellipse2D.Double(cx - rr, cy - rr, rr * 2, rr * 2));
             }
         }
 
-        // 主体（圆盘渐变 + 图标 + 文字）缓存成位图：动画帧只 blit
+        // 主体（圆盘渐变 + 图子 + 文字）缓存成位图
         ensureBody(w, h);
         if (body != null) g2.drawImage(body, 0, 0, null);
         g2.dispose();
     }
 
-    /** 按钮主体位图缓存。状态或尺寸变了才重画。 */
+    /** 按钮主体位图缓存。状态、悬停、过渡进度或尺寸变了才重画。 */
     private void ensureBody(int w, int h) {
         if (body != null && bodyW == w && bodyH == h
-                && bodyOn == on && bodyHover == hover && bodyPressed == pressed) return;
+                && bodyOn == on && bodyHover == hover && bodyPressed == pressed
+                && Math.abs(bodyAnim - anim) < 0.002) return;
         BufferedImage img = new BufferedImage(
                 Math.max(1, w), Math.max(1, h), BufferedImage.TYPE_INT_ARGB);
         Graphics2D g2 = img.createGraphics();
@@ -93,38 +112,53 @@ public class RoundToggle extends JButton {
         double cx = w / 2.0, cy = h / 2.0;
         double r = size / 2.0;
 
-        if (on) {
-            Glass.paintDisc(g2, cx, cy, r, theme.hot, false, theme);
-            Paint p2 = new RadialGradientPaint(
-                    (float) (cx - r * 0.25), (float) (cy - r * 0.3), (float) (r * 1.5),
-                    new float[]{0f, 1f}, new Color[]{new Color(0xFF, 0x8A, 0x78), theme.hotDark});
-            g2.setPaint(p2);
+        // 1)「关」的圆盘
+        Glass.paintDisc(g2, cx, cy, r, new Color(255, 255, 255), false, theme);
+        if (pressed || hover) {
+            g2.setColor(new Color(255, 255, 255, pressed ? 26 : 16));
             g2.fill(new Ellipse2D.Double(cx - r, cy - r, r * 2, r * 2));
-        } else {
-            Glass.paintDisc(g2, cx, cy, r, new Color(255, 255, 255), false, theme);
-            if (pressed || hover) {
-                g2.setColor(new Color(255, 255, 255, pressed ? 26 : 16));
-                g2.fill(new Ellipse2D.Double(cx - r, cy - r, r * 2, r * 2));
-            }
         }
 
+        // 2)「开」的圆盘按过渡进度叠上去，颜色自然插值
+        if (anim > 0.002) {
+            Graphics2D g3 = (Graphics2D) g2.create();
+            g3.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, (float) anim));
+            Glass.paintDisc(g3, cx, cy, r, theme.hot, false, theme);
+            g3.setPaint(new RadialGradientPaint(
+                    (float) (cx - r * 0.25), (float) (cy - r * 0.3), (float) (r * 1.5),
+                    new float[]{0f, 1f}, new Color[]{new Color(0xFF, 0x8A, 0x78), theme.hotDark}));
+            g3.fill(new Ellipse2D.Double(cx - r, cy - r, r * 2, r * 2));
+            g3.dispose();
+        }
+
+        // 3) 图标颜色也跟着过渡
         int iconSize = 52;
-        g2.drawImage(FanGlyph.fan(iconSize, on ? new Color(0xFF, 0xF0, 0xEC) : theme.fg, false),
+        Color iconColor = Glass.mix(theme.fg, new Color(0xFF, 0xF0, 0xEC), (float) anim);
+        g2.drawImage(FanGlyph.fan(iconSize, iconColor, false),
                 (int) (cx - iconSize / 2), (int) (cy - iconSize / 2 - 16), null);
 
+        // 4) 两行提示文字交叉淡入
         g2.setFont(new Font(UiFonts.UI, Font.BOLD, 22));
-        g2.setColor(on ? Color.WHITE : theme.fg);
+        g2.setColor(Glass.mix(theme.fg, Color.WHITE, (float) anim));
         FontMetrics fm = g2.getFontMetrics();
         g2.drawString("强冷", (int) (cx - fm.stringWidth("强冷") / 2f), (int) (cy + 22));
 
         g2.setFont(new Font(UiFonts.UI, Font.PLAIN, 12));
-        g2.setColor(on ? new Color(255, 255, 255, 220) : theme.dim);
-        String tip = on ? "运行中 · 点击关闭" : "点击开启";
+        String tipOff = "点击开启";
+        String tipOn = "运行中 · 点击关闭";
         fm = g2.getFontMetrics();
-        g2.drawString(tip, (int) (cx - fm.stringWidth(tip) / 2f), (int) (cy + 44));
+        int wOff = fm.stringWidth(tipOff);
+        int wOn = fm.stringWidth(tipOn);
+        g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, (float) (1 - anim)));
+        g2.setColor(theme.dim);
+        g2.drawString(tipOff, (int) (cx - wOff / 2f), (int) (cy + 44));
+        g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, (float) anim));
+        g2.setColor(new Color(255, 255, 255, 220));
+        g2.drawString(tipOn, (int) (cx - wOn / 2f), (int) (cy + 44));
+        g2.setComposite(AlphaComposite.SrcOver);
         g2.dispose();
 
         body = img; bodyW = w; bodyH = h;
-        bodyOn = on; bodyHover = hover; bodyPressed = pressed;
+        bodyOn = on; bodyHover = hover; bodyPressed = pressed; bodyAnim = anim;
     }
 }
