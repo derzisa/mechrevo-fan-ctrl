@@ -155,6 +155,7 @@ public final class Glass {
         private int cnt = 0;            // 可见点数
         private long lastPaintMs;       // 上次重绘的时刻（用来算位移够不够）
         private boolean pendingNew;     // 有新样本要进来
+        private int repaintCount;       // 请求重绘的次数（测试用来确认「没白重绘」）
 
         public Sparkline(int cap) {
             buf = new float[cap];
@@ -222,7 +223,7 @@ public final class Glass {
                 }
             }
             if (size == 0) return false;
-            if (easing || movedEnough()) repaint();
+            if (easing || movedEnough()) { repaint(); repaintCount++; }
             return true;
         }
 
