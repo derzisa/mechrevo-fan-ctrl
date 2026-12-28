@@ -780,6 +780,14 @@ public class FanControl extends JFrame {
 
     // ==================== main ====================
     public static void main(String[] args) {
+        // 原生库加载要 ~100ms。放到后台线程最前面先跑，
+        // 好让后面的 LookAndFeel 初始化和界面搭建跟它并行 ——
+        // 窗口因此能早 ~100ms 出现。
+        // （只加载，不碰 EC 设备；真正的连接仍在 EDT 上，风扇控制时序没变。）
+        Thread warm = new Thread(Ec::warmUp, "ec-warmup");
+        warm.setDaemon(true);
+        warm.start();
+
         try {
             javax.swing.UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
         } catch (Exception ignored) {}

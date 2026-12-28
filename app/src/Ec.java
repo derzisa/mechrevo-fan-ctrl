@@ -166,6 +166,23 @@ public class Ec implements AutoCloseable {
         }
     }
 
+    /**
+     * 提前把原生库和方法句柄准备好。
+     *
+     * 加载 kernel32 / user32 / dwmapi 并建立 downcallHandle 全在类的静态初始化里，
+     * 实测要 ~100ms。原来它发生在 EDT 上（第一次 new Ec() 时），
+     * 窗口因此晚 100ms 才出现。
+     *
+     * 静态初始化与线程无关，放到后台线程上先跑，UI 就能边建边等。
+     * 注意：这只是**加载**，不碰 EC 设备 —— 设备的打开和读写仍在 EDT 上，
+     * 风扇控制的时序一点没变。
+     */
+    public static void warmUp() {
+        // 调用本方法本身就触发了类的静态初始化（原生库和方法句柄都在那里）。
+        // 这里再确认一下初始化确实完成了。
+        if (K32 == null) throw new IllegalStateException("FFM 初始化失败");
+    }
+
     // ==================== FFM 绑定 ====================
     private static final Linker LINKER = Linker.nativeLinker();
     private static final SymbolLookup K32 =
