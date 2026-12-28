@@ -72,7 +72,11 @@ public final class ThemeFade {
         return blendImg != null;
     }
 
+    /** 帧计数（测试用：确认淡入在各种管线下的实际帧数）。 */
+    static int frames;
+
     private void step() {
+        frames++;
         if (progress() >= 1.0) {
             clear();
             if (repaintAll != null) repaintAll.run();   // 交还实时内容

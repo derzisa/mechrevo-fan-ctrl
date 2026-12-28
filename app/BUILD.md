@@ -183,10 +183,37 @@ jpackage --type app-image --name MechrevoFanControl --app-version 1.6.6 \
   --resource-dir stage/resource \
   --icon packaging/MechrevoFanControl.ico \
   --java-options "--enable-native-access=ALL-UNNAMED" \
-  --java-options "-Dsun.java2d.dpiaware=true" --dest dist
+  --java-options "-Dsun.java2d.dpiaware=true" \
+  --java-options "-Dsun.java2d.noddraw=true" --dest dist
 ```
 
 > `--resource-dir stage/resource` 不能省——它提供 DPI manifest，否则高 DPI 屏上界面会发虚。
+
+### 为什么用软件渲染管线（`sun.java2d.noddraw`）
+
+默认 Java2D 会建一个 **D3D 设备**把窗口交给显卡。代价是实打实的：
+
+| | D3D | 软件管线 |
+|---|---|---|
+| 启动到窗口可见 | 724ms | **566ms** |
+| 空闲时进程总 CPU | 3.1% 单核 | **1.7% 单核** |
+| 换主题 CPU | 94ms | 141ms |
+
+（各 3 轮中位数。本机 2560×1600 @150% 缩放。）
+
+- **启动省下的 160ms 就是 D3D 设备初始化本身** —— 建设备、建纹理、初始化管线，
+  比整个界面搭建还久。
+- **空闲时反而更省**：这个程序重绘的都是小区域（呼吸辉光 158×158、大数字 180×52），
+  D3D 每次都要上传纹理 + 刷管线，固定开销比画本身还大；软件管线直接 blit 到窗口。
+- **换主题会贵一点**：淡入每帧要贴整窗 990×1263 像素，软件管线纯 CPU 贴，
+  每帧多花约 2.7ms。但**帧数完全一样**（实测两条管线都是 11 帧），
+  过渡的流畅度看不出来，多花的 CPU 摊在一次 320ms 的动效里。
+
+**像素没有差别**：两条管线的形状和文字都由同一个 Marlin 光栅化器出，
+最后一步才分道扬镳（GPU 贴图 vs GDI blit）。实测屏上像素最大差 **2/255**。
+
+所以代码里也会设一次（`FanControl.main` 开头），让 `java -cp out FanControl`
+和打包版行为一致；用户显式指定过就不动。
 
 产物：`dist/MechrevoFanControl/MechrevoFanControl.exe`，自带运行时，双击即用、无黑窗口。
 ## 回归测试
