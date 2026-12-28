@@ -40,6 +40,9 @@ public class RoundToggle extends JButton {
         setMaximumSize(new Dimension(158, 158));
         // 不抢键盘焦点：焦点落在按钮上时按住空格会连续触发动作
         setFocusable(false);
+        // 相位的时钟基准：不给初值的话，第一个 tick 会把「距纪元多少秒」
+        // 当成时间步长用，相位直接飙到 21 亿弧度。
+        lastPhaseMs = System.currentTimeMillis();
         addMouseListener(new MouseAdapter() {
             @Override public void mouseEntered(MouseEvent e) { hover = true;  repaint(); }
             @Override public void mouseExited (MouseEvent e) { hover = false; repaint(); }
@@ -75,8 +78,9 @@ public class RoundToggle extends JButton {
             long now = System.currentTimeMillis();
             double dt = (now - lastPhaseMs) / 1000.0;     // 秒
             lastPhaseMs = now;
-            phase += dt * PULSE_SPEED;                      // 弧度/秒
-            if (phase > Math.PI * 2) phase -= Math.PI * 2;
+            // 相位按真实时间推进，并始终留在 [0, 2π)：
+            // 不取模的话数值会一直涨，几十年后 double 的精度就不够用了。
+            phase = (phase + dt * PULSE_SPEED) % (Math.PI * 2);
             moving = true;
         } else {
             lastPhaseMs = System.currentTimeMillis();
