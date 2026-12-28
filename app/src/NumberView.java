@@ -48,6 +48,18 @@ public class NumberView extends JComponent {
         animStartMs = System.currentTimeMillis();
     }
 
+    /**
+     * 下一帧什么时候要。
+     *
+     * 缓动期间每 100ms 要一帧；缓动结束就永远不要了。
+     * 看不见（窗口藏进托盘）时也不要 —— 不申请没人看的帧。
+     */
+    public long nextFrameAt(long now) {
+        if (!isShowing() || target < 0 || value == target) return Long.MAX_VALUE;
+        if (now >= animStartMs + animDurMs) return Long.MAX_VALUE;
+        return now + 100;
+    }
+
     /** 缓动一步，返回是否还在动。 */
     public boolean tick() {
         if (value < 0 || target < 0) return false;

@@ -20,8 +20,15 @@ public class RoundToggle extends JButton {
     private double anim = 0;          // 0=关 1=开，缓动插值
     private boolean hover = false;
     private boolean pressed = false;
-    private double phase = 0;         // 呼吸辉光的相位
-    private long lastPhaseMs;          // 上次推进相位的时刻
+    /**
+     * 呼吸辉光的相位原点。
+     *
+     * 相位**直接由时钟算出来**，不靠每次 tick 累加。
+     * 累加的话，一旦有一阵子没人调 tick（按需调度下很常见），
+     * 相位就落后了 —— 后面算出的「下一帧时刻」也跟着错，
+     * 呼吸会直接停住。
+     */
+    private long phaseBaseMs;
     private static final double PULSE_SPEED = 1.2;   // 弧度/秒（0.06/帧 @20fps）
     /**
      * 辉光半径的量化步长（像素）。
@@ -64,9 +71,9 @@ public class RoundToggle extends JButton {
         setMaximumSize(new Dimension(158, 158));
         // 不抢键盘焦点：焦点落在按钮上时按住空格会连续触发动作
         setFocusable(false);
-        // 相位的时钟基准：不给初值的话，第一个 tick 会把「距纪元多少秒」
+        // 相位的原点：不给初值的话，第一个 tick 会把「距纪元多少秒」
         // 当成时间步长用，相位直接飙到 21 亿弧度。
-        lastPhaseMs = System.currentTimeMillis();
+        phaseBaseMs = System.currentTimeMillis();
         addMouseListener(new MouseAdapter() {
             @Override public void mouseEntered(MouseEvent e) { hover = true;  repaint(); }
             @Override public void mouseExited (MouseEvent e) { hover = false; repaint(); }
@@ -99,18 +106,11 @@ public class RoundToggle extends JButton {
         // 辉光半径 60px，强度每步只变 0.003 —— 20fps 下才动 0.18px，
         // 肉眼根本看不出来，却一直在占着 CPU。
         if (anim > 0.002) {
-            long now = System.currentTimeMillis();
-            double dt = (now - lastPhaseMs) / 1000.0;     // 秒
-            lastPhaseMs = now;
-            // 相位按真实时间推进，并始终留在 [0, 2π)：
-            // 不取模的话数值会一直涨，几十年后 double 的精度就不够用了。
-            phase = (phase + dt * PULSE_SPEED) % (Math.PI * 2);
             // 只有半径在动，而且很慢。量化到整像素后，
             // 半径没跨过整像素就说明画出来一模一样 —— 不重画。
             int key = glowKey();
             if (key != lastGlowKey) moving = true;
         } else {
-            lastPhaseMs = System.currentTimeMillis();
             lastGlowKey = -1;        // 复位：下次点亮时要重新画
         }
         if (moving) repaint();
@@ -130,6 +130,7 @@ public class RoundToggle extends JButton {
 
         // 呼吸辉光：只画几圈描边；强度跟着开关过渡走，半径跟着呼吸相位走
         if (anim > 0.01) {
+            double phase = phaseAt(System.currentTimeMillis());
             g2.setStroke(new BasicStroke(2.4f));
             for (int i = 3; i >= 1; i--) {
                 int a = (int) ((22 - i * 5) * anim);
@@ -153,8 +154,13 @@ public class RoundToggle extends JButton {
      * 1 像素的台阶肉眼看不出来，但能把重画次数从每秒 9.2 次压到约 3 次。
      */
     private double glowRadius(int i) {
+        return glowRadiusAt(phaseAt(System.currentTimeMillis()), i);
+    }
+
+    /** 指定相位下的第 i 圈半径（已量化到整像素）。 */
+    private double glowRadiusAt(double ph, int i) {
         double r = (Math.min(getWidth(), getHeight()) - 10) / 2.0;
-        double pulse = 1.0 + 0.05 * Math.sin(phase);
+        double pulse = 1.0 + 0.05 * Math.sin(ph);
         double rr = (r + 6) * pulse + i * 4;
         return Math.round(rr / GLOW_STEP) * GLOW_STEP;
     }
@@ -166,10 +172,58 @@ public class RoundToggle extends JButton {
      * 那就不该重画。
      */
     private int glowKey() {
-        int r1 = (int) Math.round(glowRadius(1));
-        int r2 = (int) Math.round(glowRadius(2));
-        int r3 = (int) Math.round(glowRadius(3));
+        return glowKeyAt(phaseAt(System.currentTimeMillis()));
+    }
+
+    /** 当前相位（弧度）：由时钟直接算，始终在 [0, 2π)。 */
+    private double phaseAt(long now) {
+        return ((now - phaseBaseMs) * PULSE_SPEED / 1000.0) % (Math.PI * 2);
+    }
+
+    /** 指定相位下的辉光指纹。 */
+    private int glowKeyAt(double ph) {
+        int r1 = (int) Math.round(glowRadiusAt(ph, 1));
+        int r2 = (int) Math.round(glowRadiusAt(ph, 2));
+        int r3 = (int) Math.round(glowRadiusAt(ph, 3));
         return r1 + 100 * r2 + 10000 * r3;
+    }
+
+    /**
+     * 下一帧什么时候要。
+     *
+     * 呼吸辉光的半径一直在慢慢挪，挪够一个像素才值得重画
+     * （不然画出来和上一帧一模一样）。所以下一帧的时刻 =
+     * 「半径下一次跨过整像素」的时刻。
+     *
+     * 没法解方程，就往前扫相位找 —— 相位步长 0.01 弧度（8.3ms），
+     * 一般扫几十步就找到了。
+     */
+    public long nextFrameAt(long now) {
+        if (!isShowing()) return Long.MAX_VALUE;
+        double target = on ? 1.0 : 0.0;
+        // 开关过渡进行中：得连续给帧，anim 才会推进。
+        // 每帧走 22%，20 帧走完 —— 50ms 一帧，整段约 1 秒。
+        if (anim != target) return now + 50;
+        if (anim <= 0.002) return Long.MAX_VALUE;   // 完全关着：不呼吸，不要帧
+        // 下一个「半径跨过整像素」的**绝对时刻**。
+        //
+        // 必须算绝对时刻：相对估计（"还有 333ms"）每帧都重算，
+        // 永远落在将来，唤醒就永远等不到它 —— 呼吸会直接停住。
+        double elapsed = (now - phaseBaseMs) * PULSE_SPEED / 1000.0;   // 绝对相位（未取模）
+        double a = elapsed % (Math.PI * 2);       // 本周期内的相位
+        double cycle = elapsed - a;              // 本周期起点（绝对相位）
+        int key0 = glowKeyAt(a);
+        // 扫描时不取模：sin 是周期函数，超出一个周期也照样算得对，
+        // 而取模会在周期边界上差一整个周期 —— 算出来的时刻落到过去，
+        // 调度器就会以最小间隔自旋（实测唤醒 125 次/秒，比原来还费）。
+        for (int i = 1; i <= 630; i++) {          // 一个周期足够
+            double p = a + i * 0.01;
+            if (glowKeyAt(p) != key0) {
+                double absPhase = cycle + p;
+                return phaseBaseMs + (long) (absPhase * 1000.0 / PULSE_SPEED);
+            }
+        }
+        return now + 300;
     }
 
     /**

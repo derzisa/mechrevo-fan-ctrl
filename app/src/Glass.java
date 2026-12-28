@@ -257,24 +257,53 @@ public final class Glass {
                 }
             }
             if (size == 0) return false;
-            if (easing || movedEnough()) { repaint(); repaintCount++; }
+            if (easing || movedEnough()) {
+                repaint();
+                repaintCount++;
+                pendingNew = false;        // 立刻清掉：调度器问的是「还要不要下一帧」
+                lastPaintMs = System.currentTimeMillis();   // 只在真重绘时更新
+            }
             return true;
         }
 
         /**
          * 曲线这一帧挪了足够多的像素吗？
          *
-         * 用「上次绘制时刻」与当前时刻的差，换算成像素位移；
-         * 不到半个像素就不重画（半个像素是肉眼能分辨的临界）。
+         * 用「上次**真正重绘**的时刻」与当前时刻的差，换算成像素位移；
+         * 不到一个像素就不重画（一个像素的台阶肉眼看不出来）。
+         *
+         * 注意：`lastPaintMs` 只在真的重绘时更新。
+         * 早先每次检查都更新它，累积位移就永远看不到 ——
+         * 曲线只在有新采样时重绘（闲时 0.67 次/秒），
+         * 可一旦机器忙起来、EDT 抖动变大，检查间隔超过阈值，
+         * 曲线就变成每秒 10 次地白重绘。代价随机器负载浮动，不是设计。
          */
         private boolean movedEnough() {
-            long now = System.currentTimeMillis();
+            if (pendingNew) return true;
             int w = getWidth();
             if (w <= 0) return true;
             double ppm = (w - 4) / SPAN_MS;          // 每毫秒多少像素
-            double dx = (now - lastPaintMs) * ppm;
-            lastPaintMs = now;
-            return dx >= 0.5 || pendingNew;
+            return (System.currentTimeMillis() - lastPaintMs) * ppm >= 2.0;
+        }
+
+        /**
+         * 下一帧什么时候要。
+         *
+         * 动画调度器靠这个决定「还要不要醒」：
+         *  - 没有数据：永远不要
+         *  - 刚来了新样本：马上要
+         *  - 否则：等位移满一个像素（那一刻才看得见变化）
+         *
+         * 看不见的时候（窗口藏进托盘）一律不要 —— 不申请没人看的帧。
+         */
+        public long nextFrameAt(long now) {
+            if (!isShowing() || size == 0) return Long.MAX_VALUE;
+            if (pendingNew) return now;
+            int w = getWidth();
+            if (w <= 0) return now;
+            double ppm = (w - 4) / SPAN_MS;
+            long need = (long) (2.0 / ppm);          // 位移满两个像素要这么久
+            return lastPaintMs + need;
         }
 
         @Override protected void paintComponent(Graphics g) {

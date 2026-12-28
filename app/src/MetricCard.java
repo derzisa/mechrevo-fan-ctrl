@@ -50,6 +50,17 @@ public class MetricCard extends JPanel {
         spark.setBounds(18, 112, Math.max(10, w - 36), 56);
     }
 
+    /**
+     * 下一帧什么时候要（数字与曲线里更早的那个）。
+     *
+     * 动画调度器靠它决定「还要不要醒」。
+     */
+    public long nextFrameAt(long now) {
+        long a = number.nextFrameAt(now);
+        long b = spark.nextFrameAt(now);
+        return a < b ? a : b;
+    }
+
     /** 一次动画推进：数字缓动 + 曲线缓动。返回是否还在动。 */
     public boolean tick() {
         boolean a = number.tick();
