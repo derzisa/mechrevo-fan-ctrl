@@ -152,8 +152,9 @@ public final class Glass {
 
         private final double[] xs = new double[512];
         private final double[] ys = new double[512];
-        private int frame = 0;
         private int cnt = 0;            // 可见点数
+        private long lastPaintMs;       // 上次重绘的时刻（用来算位移够不够）
+        private boolean pendingNew;     // 有新样本要进来
 
         public Sparkline(int cap) {
             buf = new float[cap];
@@ -168,6 +169,11 @@ public final class Glass {
             repaint();
         }
 
+        /** 强制下一帧重画（尺寸变了、主题变了都走这里）。 */
+        private void markDirty() {
+            pendingNew = true;
+        }
+
         public void push(float v) {
             if (size < buf.length) {
                 // 新槽位：直接给真值。若留 0，曲线会从最底下往上弹一下。
@@ -178,6 +184,7 @@ public final class Glass {
             }
             buf[head] = v;
             ts[head] = System.currentTimeMillis();
+            pendingNew = true;          // 有新样本，下一帧必须重画
             head = (head + 1) % buf.length;
             if (size < buf.length) size++;
         }
@@ -195,19 +202,44 @@ public final class Glass {
         /**
          * 数值缓动 + 曲线重绘。
          *
-         * 曲线是整块区域里最贵的一块（渐变面积 + 抗锯齿描边），但它滚动得很慢
-         * （约 4.6 px/s，20fps 下每帧才 0.23px），所以每两帧重绘一次完全看不出来，
-         * 代价却能砍掉一半。
+         * <b>什么时候才需要重画？</b>
+         * 曲线的横坐标是时间的函数（见 collect），所以它一直在极慢地左移：
+         * 约 4.6 px/s。20fps 下一帧才挪 0.23 个像素 —— 绝大多数帧画出来的
+         * 像素和上一帧完全一样，纯粹在烧 CPU。
+         *
+         * 所以改成「按实际位移决定」：
+         *   - 位移不足半像素（画出来看不出区别）-> 不重画
+         *   - 有新样本、或数值还在缓动 -> 立刻重画
+         * 曲线因此在静止时完全不重绘，滚动时又足够跟手。
          */
         public boolean tick() {
+            boolean easing = false;
             for (int i = 0; i < buf.length; i++) {
                 if (shown[i] != buf[i]) {
                     shown[i] += (buf[i] - shown[i]) * 0.25f;
                     if (Math.abs(buf[i] - shown[i]) < 0.003f) shown[i] = buf[i];
+                    easing = true;
                 }
             }
-            if (size > 0 && (++frame % 2) == 0) repaint();
-            return size > 0;
+            if (size == 0) return false;
+            if (easing || movedEnough()) repaint();
+            return true;
+        }
+
+        /**
+         * 曲线这一帧挪了足够多的像素吗？
+         *
+         * 用「上次绘制时刻」与当前时刻的差，换算成像素位移；
+         * 不到半个像素就不重画（半个像素是肉眼能分辨的临界）。
+         */
+        private boolean movedEnough() {
+            long now = System.currentTimeMillis();
+            int w = getWidth();
+            if (w <= 0) return true;
+            double ppm = (w - 4) / SPAN_MS;          // 每毫秒多少像素
+            double dx = (now - lastPaintMs) * ppm;
+            lastPaintMs = now;
+            return dx >= 0.5 || pendingNew;
         }
 
         @Override protected void paintComponent(Graphics g) {
@@ -215,6 +247,7 @@ public final class Glass {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) { g2.dispose(); return; }
+            pendingNew = false;          // 这一帧画过了
 
             // 极淡的横向网格（25% / 50% / 75%），给图表一个纵向刻度的暗示
             g2.setStroke(new BasicStroke(1f));
@@ -304,26 +337,4 @@ public final class Glass {
         }
     }
 
-    /** 抓取窗口背后的桌面并模糊（备用方案）。 */
-    public static BufferedImage blurredBackdrop(Rectangle screenRect) {
-        try {
-            Robot robot = new Robot();
-            BufferedImage full = robot.createScreenCapture(screenRect);
-            int w = full.getWidth(), h = full.getHeight();
-            int sw = Math.max(1, w / 8), sh = Math.max(1, h / 8);
-            BufferedImage small = new BufferedImage(sw, sh, BufferedImage.TYPE_INT_RGB);
-            Graphics2D g1 = small.createGraphics();
-            g1.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            g1.drawImage(full, 0, 0, sw, sh, null);
-            g1.dispose();
-            BufferedImage big = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
-            Graphics2D g2 = big.createGraphics();
-            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            g2.drawImage(small, 0, 0, w, h, null);
-            g2.dispose();
-            return big;
-        } catch (Throwable t) {
-            return null;
-        }
-    }
 }

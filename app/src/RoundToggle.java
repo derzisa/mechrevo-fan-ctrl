@@ -21,6 +21,8 @@ public class RoundToggle extends JButton {
     private boolean hover = false;
     private boolean pressed = false;
     private double phase = 0;         // 呼吸辉光的相位
+    private long lastPhaseMs;          // 上次推进相位的时刻
+    private static final double PULSE_SPEED = 1.2;   // 弧度/秒（0.06/帧 @20fps）
     private BufferedImage body;
     private int bodyW = 0, bodyH = 0;
     private boolean bodyOn = false, bodyHover = false, bodyPressed = false;
@@ -61,10 +63,23 @@ public class RoundToggle extends JButton {
             anim = target;
             moving = true;
         }
-        if (on) {                       // 开启时呼吸辉光一直走
-            phase += 0.06;
+        // 呼吸辉光只在「开着」时才走。
+        // 关着的时候辉光根本不画（anim=0），却还在每帧推进相位并重绘 ——
+        // 画出来的东西一模一样，纯属白烧 CPU。
+        //
+        // 相位按**真实时间**推进（不是按帧数），
+        // 这样呼吸速度与定时器快慢无关：
+        // 辉光半径 60px，强度每步只变 0.003 —— 20fps 下才动 0.18px，
+        // 肉眼根本看不出来，却一直在占着 CPU。
+        if (anim > 0.002) {
+            long now = System.currentTimeMillis();
+            double dt = (now - lastPhaseMs) / 1000.0;     // 秒
+            lastPhaseMs = now;
+            phase += dt * PULSE_SPEED;                      // 弧度/秒
             if (phase > Math.PI * 2) phase -= Math.PI * 2;
             moving = true;
+        } else {
+            lastPhaseMs = System.currentTimeMillis();
         }
         if (moving) repaint();
         return moving;

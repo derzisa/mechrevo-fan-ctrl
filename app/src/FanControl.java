@@ -48,10 +48,8 @@ public class FanControl extends JFrame {
     // 字体是设计令牌，统一放在 UiFonts（深浅主题共用同一套字体，只有颜色不同）
     static final String UI = UiFonts.UI;
     static final Font F_TITLE = UiFonts.TITLE;
-    static final Font F_BODY  = UiFonts.BODY;
     static final Font F_SMALL = UiFonts.SMALL;
     static final Font F_BOLD  = UiFonts.BOLD;
-    static final Font F_BIG   = UiFonts.BIG;
     static final Font F_MED   = UiFonts.MED;
     static final Font F_MINI  = UiFonts.MINI;
     static final Font F_UNIT  = UiFonts.UNIT;
@@ -77,7 +75,6 @@ public class FanControl extends JFrame {
     private Timer timer;
     private Timer anim;
     private ThemeToggle themeBtn;
-    private BufferedImage fallbackBackdrop;
     private BufferedImage bgCache;
     private WindowGestures gestures;   // 顶部可拖动 + 四边可缩放
     private static FanControl running; // 正在运行的实例（给第二个实例用）
@@ -611,9 +608,14 @@ public class FanControl extends JFrame {
     private void startRefresh() {
         timer = new Timer(1500, e -> refresh());
         timer.start();
-        // 动画定时器：30fps 驱动数字缓动、曲线缓动、强冷按钮呼吸。
-        // 只在真的有东西在动的时候才产生重绘，空闲时几乎不耗 CPU。
-        anim = new Timer(50, e -> animTick());
+        // 动画定时器：驱动数字缓动、曲线缓动、强冷按钮呼吸。
+        //
+        // 频率 10fps（100ms）而不是 20fps：
+        //   - 数字缓动每步走 25%，10fps 下一秒内收敛，观感一致
+        //   - 曲线自己判断「位移够不够」再决定重绘，帧率与它无关
+        //   - 呼吸辉光的相位按真实时间推进，帧率也与它无关
+        // 所以降到 10fps 视觉无损，重绘次数直接减半。
+        anim = new Timer(100, e -> animTick());
         anim.setRepeats(true);
         anim.start();
     }
