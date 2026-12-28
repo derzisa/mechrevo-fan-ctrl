@@ -120,7 +120,11 @@ public class RoundToggle extends JButton {
     // 只画自己，不走 LAF 的按钮绘制（否则悬停时会留下一个方框残影）
     @Override public void paint(Graphics g) { paintComponent(g); }
 
+    /** 实际绘制次数（测量用）。 */
+    static int paintCount;
+
     @Override protected void paintComponent(Graphics g) {
+        paintCount++;
         Graphics2D g2 = (Graphics2D) g.create();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         int w = getWidth(), h = getHeight();

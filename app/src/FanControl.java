@@ -335,10 +335,10 @@ public class FanControl extends JFrame {
         cards.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
         cards.setPreferredSize(new Dimension(0, 186));
         // 换主题会重建界面，但曲线历史不该被清空
-        Glass.Sparkline ns1 = new Glass.Sparkline(60);
+        Glass.Sparkline ns1 = new Glass.Sparkline(120);
         if (cpuSpark != null) ns1.copyHistory(cpuSpark);
         cpuSpark = ns1;
-        Glass.Sparkline ns2 = new Glass.Sparkline(60);
+        Glass.Sparkline ns2 = new Glass.Sparkline(120);
         if (gpuSpark != null) ns2.copyHistory(gpuSpark);
         gpuSpark = ns2;
         cpuCard = new MetricCard(theme, "CPU 风扇", new Color(0xFF6B5E), cpuSpark);
@@ -631,7 +631,11 @@ public class FanControl extends JFrame {
      *
      * 窗口藏进托盘时，所有组件都报「不要」—— 看不见的东西不申请帧。
      */
+    /** 动画调度器的唤醒次数（测量用：唤醒是有固定开销的，得数）。 */
+    static int tickCount;
+
     private void animTick() {
+        tickCount++;
         long now = System.currentTimeMillis();
         // 每次唤醒都推进所有组件 —— 组件自己判断要不要重画
         // （辉光看半径有没有跨过整像素、数字看还在不在缓动）。

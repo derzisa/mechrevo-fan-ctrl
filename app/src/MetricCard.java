@@ -76,7 +76,11 @@ public class MetricCard extends JPanel {
         return a || b;
     }
 
+    /** 实际绘制次数（测量用）。 */
+    static int paintCount;
+
     @Override protected void paintComponent(Graphics g) {
+        paintCount++;
         Graphics2D g2 = (Graphics2D) g.create();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);

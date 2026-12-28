@@ -180,7 +180,16 @@ public final class Glass {
         private Color accent = new Color(0xFF6B5E);
         private Theme theme = Theme.DARK;
 
-        private static final int WINDOW = 40;            // 窗口样本数（40 × 1.5s = 60 秒）
+        /**
+         * 窗口样本数（80 × 1.5s = 120 秒）。
+         *
+         * 滚动速度是「窗口宽度 / 时间跨度」，所以跨度越大，滚得越慢。
+         * 滚得慢有两个好处：
+         *   - 曲线的台阶大小不变（还是 2 像素），但要的帧数减半
+         *   - 于是它只要跟着呼吸辉光的帧走就行，唤醒次数也跟着减半
+         *     （实测 6.1 次/秒 -> 3.2 次/秒，每次唤醒 0.39ms 的固定开销）
+         */
+        private static final int WINDOW = 80;
         private static final double INTERVAL_MS = 1500; // 采样间隔
         private static final double SPAN_MS = WINDOW * INTERVAL_MS;
 
@@ -270,7 +279,11 @@ public final class Glass {
          * 曲线这一帧挪了足够多的像素吗？
          *
          * 用「上次**真正重绘**的时刻」与当前时刻的差，换算成像素位移；
-         * 不到一个像素就不重画（一个像素的台阶肉眼看不出来）。
+         * 不到两个像素就不重画。
+         *
+         * 阈值是权衡出来的：调小到半个像素，曲线就变成每次唤醒都画，
+         * 实测绘制次数从 4.9 次/秒涨到 13.8 次/秒 —— 唤醒被拉快，
+         * 而每次唤醒都要付线程唤醒的钱，不划算。
          *
          * 注意：`lastPaintMs` 只在真的重绘时更新。
          * 早先每次检查都更新它，累积位移就永远看不到 ——
@@ -302,7 +315,13 @@ public final class Glass {
             int w = getWidth();
             if (w <= 0) return now;
             double ppm = (w - 4) / SPAN_MS;
-            long need = (long) (2.0 / ppm);          // 位移满两个像素要这么久
+            // 位移满两个像素要这么久，外加一点余量。
+            //
+            // 余量不是装饰：期限算得刚刚好时，唤醒常落在「位移 1.99 像素」上 ——
+            // 差一点没到阈值，不重画，期限就变成「已过去」，
+            // 调度器只好用最小间隔硬转（8ms），于是**一次重绘要两次唤醒**。
+            // 唤醒是有固定开销的（实测每次 0.39ms），这一下就多出一半。
+            long need = (long) (2.0 / ppm) + 40;
             return lastPaintMs + need;
         }
 

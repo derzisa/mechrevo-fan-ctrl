@@ -41,7 +41,7 @@ public class TestSparkPaint {
     public static void main(String[] args) throws Exception {
         try { UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName()); } catch (Exception ignored) {}
 
-        Glass.Sparkline sp = new Glass.Sparkline(60);
+        Glass.Sparkline sp = new Glass.Sparkline(120);
         sp.setAccent(new Color(0xFF6B5E), Theme.DARK);
         sp.setSize(W, H);
         for (int i = 0; i < 60; i++) sp.push(0.5f);
@@ -58,16 +58,20 @@ public class TestSparkPaint {
                 String.format("位移不够时不重绘（5 次 tick 只重绘 %d 次）", after - before));
 
         // 3. 等足够久（位移够了）—— 必须重绘
-        Thread.sleep(700);
+        //    曲线的时间窗口是 120 秒，滚动 264px/120s = 2.2px/s，
+        //    要攒够 2 像素得等约 1 秒（窗口 60 秒时只要 0.5 秒）。
+        Thread.sleep(1000);
         sp.tick();
         check(repaintCount(sp) > after, "位移够了会重绘");
 
         // 4. 曲线确实随时间左移
         int p1 = headX(sp);
-        Thread.sleep(700);
+        Thread.sleep(1000);
         sp.tick();
         int p2 = headX(sp);
         check(p2 < p1, String.format("曲线随时间左移 %d -> %d", p1, p2));
+        check(p1 - p2 >= 1 && p1 - p2 <= 4,
+                String.format("滚动速度约 2.2 像素/秒（1 秒 2~3 像素），实测 %d 像素", p1 - p2));
 
         System.out.println(failures == 0 ? "ALL PASS" : (failures + " FAILURE(S)"));
         System.exit(failures == 0 ? 0 : 1);
