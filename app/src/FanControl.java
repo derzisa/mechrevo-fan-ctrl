@@ -796,11 +796,14 @@ public class FanControl extends JFrame {
             System.setProperty("sun.java2d.noddraw", "true");
         }
 
-        // 原生库加载要 ~100ms。放到后台线程最前面先跑，
-        // 好让后面的 LookAndFeel 初始化和界面搭建跟它并行 ——
-        // 窗口因此能早 ~100ms 出现。
-        // （只加载，不碰 EC 设备；真正的连接仍在 EDT 上，风扇控制时序没变。）
-        Thread warm = new Thread(Ec::warmUp, "ec-warmup");
+        // 原生库加载要 ~100ms、字体光栅化器初始化要 ~66ms。
+        // 都放到后台线程最前面先跑，好让后面的 LookAndFeel 初始化
+        // 和界面搭建跟它们并行 —— 窗口因此能早 ~180ms 出现。
+        // （只做初始化，不碰 EC 设备；真正的连接仍在 EDT 上，风扇控制时序没变。）
+        Thread warm = new Thread(() -> {
+            Ec.warmUp();
+            UiFonts.warmUp();
+        }, "warmup");
         warm.setDaemon(true);
         warm.start();
 
