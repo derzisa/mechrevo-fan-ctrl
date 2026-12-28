@@ -80,7 +80,16 @@ public class FanMetrics {
         volatile boolean running = true;
         private Process proc;
 
-        GpuPoller() { setDaemon(true); }
+        GpuPoller() {
+            setDaemon(true);
+            // 兜底：进程退出时把子进程带走。
+            //
+            // 正常退出走 exitApp() -> metrics.stop()，会杀掉它；
+            // 但 System.exit、异常退出、Ctrl+C 这些路走不到那里，
+            // 子进程 nvidia-smi 就会变成孤儿，一直每秒轮询一次 GPU 直到手动结束。
+            // 钩子能兜住前三种（只有任务管理器强杀兜不住）。
+            Runtime.getRuntime().addShutdownHook(new Thread(this::kill, "gpu-poller-shutdown"));
+        }
 
         @Override public void run() {
             try {
