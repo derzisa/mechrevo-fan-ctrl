@@ -716,13 +716,20 @@ public class FanControl extends JFrame {
 
     /**
      * 渲染当前窗口内容（不碰屏幕），作为交叉淡入的一侧。
+     *
+     * 只渲染**内容面板**，不用 printAll 渲染整个窗口：
+     * printAll 会连 layeredPane / glassPane 一起渲染，
+     * 实测 25ms，而只画内容面板 7ms —— 差 3.5 倍，白花的时间。
+     * 淡入画面本来就是「内容长什么样」，外围那几层不参与。
      */
     private BufferedImage snapshot() {
         try {
-            BufferedImage img = new BufferedImage(Math.max(1, getWidth()),
-                    Math.max(1, getHeight()), BufferedImage.TYPE_INT_RGB);
+            Container content = getContentPane();
+            int w = Math.max(1, content.getWidth());
+            int h = Math.max(1, content.getHeight());
+            BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
             Graphics2D g = img.createGraphics();
-            printAll(g);
+            content.printAll(g);
             g.dispose();
             return img;
         } catch (Throwable t) {
