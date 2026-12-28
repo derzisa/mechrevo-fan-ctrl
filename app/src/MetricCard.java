@@ -30,12 +30,20 @@ public class MetricCard extends JPanel {
     }
 
     public void setValues(FanMetrics.Reading r) {
-        this.duty = r.duty >= 0 ? r.duty + " %" : "— %";
-        this.rpm = r.rpm >= 0 ? r.rpm + " RPM" : "— RPM";
-        this.temp = r.temp >= 0 ? r.temp + " °C" : "—";
-        this.load = r.usage >= 0 ? r.usage + " %" : "—";
+        String duty = r.duty >= 0 ? r.duty + " %" : "— %";
+        String rpm = r.rpm >= 0 ? r.rpm + " RPM" : "— RPM";
+        String temp = r.temp >= 0 ? r.temp + " °C" : "—";
+        String load = r.usage >= 0 ? r.usage + " %" : "—";
+        boolean changed = !duty.equals(this.duty) || !rpm.equals(this.rpm)
+                || !temp.equals(this.temp) || !load.equals(this.load);
+        this.duty = duty;
+        this.rpm = rpm;
+        this.temp = temp;
+        this.load = load;
         number.setTarget(r.duty);
-        repaint();
+        // 值没变就别重画：一次卡片重绘会把曲线也连带重画一遍（脏区相交），
+        // 白白多一次 264x56 的重绘。
+        if (changed) repaint();
     }
 
     public void pushSample(double dutyPct) {

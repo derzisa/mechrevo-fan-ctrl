@@ -284,7 +284,12 @@ public class Ec implements AutoCloseable {
         return lastError;
     }
 
-    /** 读 1 字节 EC RAM。失败返回 -1。 */
+    /**
+     * 读 1 字节 EC RAM。失败返回 -1。
+     *
+     * 注：IOCTL 的输出缓冲是 4 字节，但驱动只填第 1 个字节（实测其余三个恒为 0），
+     * 所以「一次读回相邻地址」的办法走不通 —— 相邻的两个值仍得读两次。
+     */
     public int read(int addr) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment in = arena.allocate(4);
