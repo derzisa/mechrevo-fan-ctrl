@@ -116,6 +116,9 @@ public class FanControl extends JFrame {
 
         addWindowListener(new WindowAdapter() {
             @Override public void windowClosing(WindowEvent e) { hideToTray(); }
+            // 窗口重新显示：托盘期间只读了温度和模式，
+            // 这时补一次完整采样（转速/占空比/占用率）。
+            @Override public void windowOpened(WindowEvent e) { refreshNow(); }
         });
 
         openLogFile();
@@ -712,10 +715,24 @@ public class FanControl extends JFrame {
         }
     }
 
+    /** 立刻补一次完整采样（窗口重新显示时用）。 */
+    private void refreshNow() {
+        try {
+            metrics.sample(true);
+            metrics.setPollerActive(true);
+            if (cpuCard != null) cpuCard.setValues(metrics.cpu);
+            if (gpuCard != null) gpuCard.setValues(metrics.gpu);
+        } catch (Exception ignored) {
+        }
+    }
+
     private void refresh() {
         if (ec == null || (boost != null && boost.isBusy())) return;
         try {
-            metrics.sample();
+            // 窗口看不见就只读「看得见的那部分」：转速/占空比/占用率没人显示。
+            boolean full = isVisible();
+            metrics.sample(full);
+            metrics.setPollerActive(full);
 
             if (cpuCard != null) {
                 cpuCard.setValues(metrics.cpu);

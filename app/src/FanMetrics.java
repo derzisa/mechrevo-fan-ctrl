@@ -20,7 +20,7 @@ public class FanMetrics {
     }
 
     private final Ec ec;
-    private final GpuPoller gpuPoller = new GpuPoller();
+    private GpuPoller gpuPoller = new GpuPoller();
 
     public final Reading cpu = new Reading();
     public final Reading gpu = new Reading();
@@ -33,15 +33,31 @@ public class FanMetrics {
 
     /** 停止后台轮询。 */
     public void stop() {
-        gpuPoller.shutdown();
+        if (gpuPoller != null) {
+            gpuPoller.shutdown();
+            gpuPoller = null;
+        }
     }
 
-    /** 采一轮：读寄存器 + 取占用率。 */
-    public void sample() {
-        cpu.rpm = ec.readWordBE(Ec.ADDR_CPU_FAN_RPM_HI, Ec.ADDR_CPU_FAN_RPM_LO);
-        gpu.rpm = ec.readWordBE(Ec.ADDR_GPU_FAN_RPM_HI, Ec.ADDR_GPU_FAN_RPM_LO);
+    /**
+     * 采一轮：读寄存器 + 取占用率。
+     *
+     * `full` = false 表示「窗口看不见」：
+     * 转速、占空比这些只有界面在显示，藏进托盘时没人看 —— 不读。
+     * 温度和模式还是要的：自动温控和强冷看门狗靠它们。
+     *
+     * 少读 6 个寄存器，每次采样省 ~1.2ms。
+     */
+    public void sample(boolean full) {
         cpu.temp = ec.read(Ec.ADDR_CPU_TEMP);
         gpu.temp = ec.read(Ec.ADDR_GPU_TEMP);
+        mode = ec.read(Ec.ADDR_FAN_MODE);
+        if (!full) {
+            cpu.usage = Ec.cpuUsagePercent();
+            return;
+        }
+        cpu.rpm = ec.readWordBE(Ec.ADDR_CPU_FAN_RPM_HI, Ec.ADDR_CPU_FAN_RPM_LO);
+        gpu.rpm = ec.readWordBE(Ec.ADDR_GPU_FAN_RPM_HI, Ec.ADDR_GPU_FAN_RPM_LO);
 
         int cRaw = ec.read(Ec.ADDR_FAN_L_DUTY);
         int gRaw = ec.read(Ec.ADDR_FAN_R_DUTY);
@@ -49,9 +65,25 @@ public class FanMetrics {
         gpu.duty = gRaw >= 0 ? Ec.rawToPct(gRaw) : -1;   // rawToPct 返回 double
 
         cpu.usage = Ec.cpuUsagePercent();
-        gpu.usage = gpuPoller.usage;
+        gpu.usage = gpuPoller != null ? gpuPoller.usage : -1;
+    }
 
-        mode = ec.read(Ec.ADDR_FAN_MODE);
+    /**
+     * 窗口看不见时停掉 GPU 占用率轮询。
+     *
+     * 占用率只给界面显示，藏进托盘时没人看 —— 而常驻的 nvidia-smi
+     * 每秒都在查 GPU，还占着一个驱动句柄。
+     */
+    public void setPollerActive(boolean active) {
+        if (active) {
+            if (gpuPoller == null || !gpuPoller.isAlive()) {
+                gpuPoller = new GpuPoller();
+                gpuPoller.start();
+            }
+        } else if (gpuPoller != null) {
+            gpuPoller.shutdown();
+            gpuPoller = null;
+        }
     }
 
     /** CPU / GPU 温度的较高者（自动温控用）。 */
