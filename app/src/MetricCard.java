@@ -1,6 +1,7 @@
 import javax.swing.*;
 import java.awt.*;
 import java.awt.geom.Rectangle2D;
+import java.awt.image.BufferedImage;
 
 /**
  * 指标卡：整块自绘 —— 实心面板 + 渐变发光大数字 + 实时走势曲线。
@@ -79,14 +80,36 @@ public class MetricCard extends JPanel {
     /** 实际绘制次数（测量用）。 */
     static int paintCount;
 
+    /**
+     * 静态图层：卡片的底面板。
+     *
+     * 底色是竖向渐变 + 圆角 + 三条描边，每次重绘都要重画一遍；
+     * 而这张卡每秒要被重绘 3 次（曲线是它的子组件，曲线一动就带着它重画）。
+     * 底色只在尺寸变或换主题时变 —— 缓存起来，每帧只贴一张图。
+     */
+    private BufferedImage baseLayer;
+    private int baseW = -1, baseH = -1;
+
+    private void ensureBase(int w, int h) {
+        if (baseLayer != null && baseW == w && baseH == h) return;
+        BufferedImage img = new BufferedImage(Math.max(1, w), Math.max(1, h), BufferedImage.TYPE_INT_ARGB);
+        Graphics2D gb = img.createGraphics();
+        gb.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        // 实心面板：局部重绘时被覆盖的永远是同一块底色，不会拼出色块
+        Glass.paintCard(gb, new Rectangle2D.Double(1, 1, w - 2, h - 2), 20, theme);
+        gb.dispose();
+        baseLayer = img;
+        baseW = w; baseH = h;
+    }
+
     @Override protected void paintComponent(Graphics g) {
         paintCount++;
         Graphics2D g2 = (Graphics2D) g.create();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         int w = getWidth(), h = getHeight();
-        // 实心面板：局部重绘时被覆盖的永远是同一块底色，不会拼出色块
-        Glass.paintCard(g2, new Rectangle2D.Double(1, 1, w - 2, h - 2), 20, theme);
+        ensureBase(w, h);
+        g2.drawImage(baseLayer, 0, 0, null);
 
         int x = 20;
         g2.setFont(UiFonts.SMALL);
