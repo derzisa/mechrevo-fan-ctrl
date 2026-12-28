@@ -118,14 +118,28 @@ public class FanControl extends JFrame {
             @Override public void windowClosing(WindowEvent e) { hideToTray(); }
         });
 
+        openLogFile();
+        connect();
+        startRefresh();
+    }
+
+    /**
+     * 建托盘图标。
+     *
+     * 原来是在构造函数里建的，而构造函数跑在**窗口显示之前** ——
+     * 于是这 36ms（SystemTray 初始化 + 托盘图标）全挡在窗口前面。
+     *
+     * 现在挪到窗口画好之后再做：窗口早 36ms 出现，
+     * 托盘图标晚 36ms 出现（用户看不出来）。
+     */
+    public void initTray() {
+        if (tray != null) return;
         tray = new TrayMenu(theme, new TrayMenu.Actions() {
             @Override public void openMainWindow() { restoreWindow(); }
             @Override public void toggleBoost()   { toggleFromTray(); }
             @Override public void exitApp()       { FanControl.this.exitApp(); }
         });
-        openLogFile();
-        connect();
-        startRefresh();
+        tray.setBoostOn(isBoostOn());     // 托盘是后建的，强冷状态要补上
     }
 
     /** 构建/重建整个界面。切主题时整体重来一遍，保证配色一致。 */
@@ -552,6 +566,7 @@ public class FanControl extends JFrame {
     }
 
     private void hideToTray() {
+        initTray();            // 启动那一瞬间就点了关闭的话，托盘还没建
         setVisible(false);
         if (tray != null) {
             tray.notify("机械革命 · 风扇控制", "已最小化到托盘，风扇状态不受影响。");
@@ -904,6 +919,7 @@ public class FanControl extends JFrame {
             // 显示后强制整窗重画一次。
             f.getRootPane().paintImmediately(0, 0, f.getWidth(), f.getHeight());
             f.repaint();
+            f.initTray();      // 托盘挪到窗口画好之后：窗口早出现 36ms
         });
     }
 }
