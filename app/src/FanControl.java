@@ -530,11 +530,20 @@ public class FanControl extends JFrame {
         if (boost != null) boost.toggle("托盘");
     }
 
+    /**
+     * 把窗口叫回前台。
+     *
+     * Windows 不允许后台进程直接抢焦点：光 `toFront()` 的话，
+     * 窗口会被恢复出来但压在别的窗口底下，看上去像「没打开」。
+     * 所以先置顶一下、再撤掉置顶 —— 这一下是让 Windows 把它提到前面。
+     */
     private void restoreWindow() {
         setVisible(true);
         setState(java.awt.Frame.NORMAL);
+        setAlwaysOnTop(true);
         toFront();
         requestFocus();
+        setAlwaysOnTop(false);
     }
 
     /** 第二个实例启动时调用：把已经跑着的窗口叫到前台。 */

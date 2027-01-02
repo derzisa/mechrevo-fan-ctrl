@@ -318,6 +318,32 @@ java -Djava.awt.headless=true -cp out TestSpark
 
 窗口重新显示时补一次完整采样就行。
 
+
+### 托盘图标的双击不可靠，双击要自己数点击次数
+
+AWT 的 `TrayIcon` 里「双击」对应的是 `ActionEvent`，但它在各平台并不可靠：
+有的平台单击就派发，有的干脆不派发。只挂 `addActionListener` 的结果就是
+「双击图标没反应」（本机实测）。
+
+托盘图标是窗口藏起来之后**唯一**能把它叫回来的入口，少认一种手势
+就等于少一条回来的路。所以两条路都留：
+
+- `ActionListener` 照旧挂上
+- 鼠标事件里自己数点击次数（`mouseClicked` + `getClickCount() >= 2`）
+
+顺带两个坑：
+
+- **别只认 `getButton() == BUTTON1`**：有些平台派发出来的点击事件里按钮是
+  「未知」(0)，只认 BUTTON1 的话双击照样落空 —— 正是要修的那个毛病
+- **窗口叫回来要提到前台**：Windows 不允许后台进程抢焦点，
+  光 `toFront()` 的话窗口会被恢复出来但压在别的窗口底下，看上去像「没打开」；
+  得 `setAlwaysOnTop(true)` → `toFront()` → `setAlwaysOnTop(false)`
+
+验证方式：探针直接实例化 `FanControl`（绕开单实例锁），反射调 `hideToTray()`
+退到托盘，再把托盘图标的监听器拎出来喂事件，断言窗口的 `isVisible()`
+从 false 变 true —— 双击、单击、ActionListener 三条路各测一遍，
+右键弹菜单也要照样能用。
+
 ### 动画的节奏要能对齐
 
 调度器醒的次数取「谁最早要帧」。

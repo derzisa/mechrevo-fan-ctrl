@@ -30,6 +30,8 @@ public class TrayMenu {
     private java.awt.Point pressPoint;
     private long pressAt;
     private boolean dismissedByPress;
+    /** 菜单开着时按图标：这次点击只用来关菜单，别顺手把主窗口也打开了。 */
+    private boolean suppressOpen;
 
     public TrayMenu(Theme theme, Actions actions) {
         this.theme = theme;
@@ -77,16 +79,21 @@ public class TrayMenu {
             // 必须开着自动缩放：关掉后 Java 把位图原样丢给系统，
             // 系统按 16px 格子画，细圆环会被压断（看起来像缺了一截的弧）。
             trayIcon.setImageAutoSize(true);
-            trayIcon.addActionListener(e -> {
-                if (popup != null && popup.isVisible()) { hideMenu(); return; }
-                actions.openMainWindow();
-            });
+            // 双击打开主界面。
+            //
+            // **只挂 ActionListener 是不够的**：Windows 上双击对应的是这个事件，
+            // 但它在各平台/各 Windows 版本上并不可靠（有的平台单击就派发，
+            // 有的干脆不派发）。实测就是它失灵 —— 双击图标毫无反应。
+            //
+            // 所以两条路都留：ActionListener 照旧挂上，鼠标事件里再自己数一次点击次数。
+            trayIcon.addActionListener(e -> openFromTray());
             trayIcon.addMouseListener(new MouseAdapter() {
                 @Override public void mousePressed(MouseEvent e) {
                     // 菜单开着时再按图标：先关菜单，且这次松开不要再弹
                     if (popup != null && popup.isVisible()) {
                         hideMenu();
                         dismissedByPress = true;
+                        suppressOpen = true;   // 这次点击只用来关菜单
                         return;
                     }
                     if (!isRight(e)) return;
@@ -105,6 +112,11 @@ public class TrayMenu {
                     pressPoint = null;
                     showMenu();
                 }
+                @Override public void mouseClicked(MouseEvent e) {
+                    if (suppressOpen) { suppressOpen = false; return; }
+                    if (!isOpenGesture(e)) return;
+                    openFromTray();
+                }
             });
             SystemTray.getSystemTray().add(trayIcon);
             updateIcon();
@@ -115,6 +127,28 @@ public class TrayMenu {
 
     private boolean isRight(MouseEvent e) {
         return e.getButton() == MouseEvent.BUTTON3 || e.isPopupTrigger();
+    }
+
+    /**
+     * 托盘图标上的哪种手势算「打开主界面」。
+     *
+     * 左键单击或双击都算：托盘图标是窗口藏起来之后**唯一**能把它叫回来的入口，
+     * 少认一种手势就等于少一条回来的路。右键一律不算（右键是弹菜单）。
+     *
+     * 注意别只认 `getButton() == BUTTON1`：有些平台派发出来的点击事件里
+     * 按钮是「未知」(0)，只认 BUTTON1 的话双击照样落空 —— 那正是要修的毛病。
+     */
+    static boolean isOpenGesture(MouseEvent e) {
+        if (e.isPopupTrigger()) return false;           // 右键：弹菜单
+        int b = e.getButton();
+        if (b == MouseEvent.BUTTON2 || b == MouseEvent.BUTTON3) return false;
+        return true;                                    // 左键（含按钮未知的点击）
+    }
+
+    /** 打开主界面（菜单开着时先关菜单）。 */
+    private void openFromTray() {
+        if (popup != null && popup.isVisible()) { hideMenu(); return; }
+        actions.openMainWindow();
     }
 
     /** 托盘图标的物理像素尺寸（考虑系统缩放），避免 Windows 把 16px 图放大导致模糊。 */
